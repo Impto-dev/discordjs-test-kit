@@ -14,6 +14,8 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { afterAll, describe, expect, it } from "vitest";
 import { runAdminScenarios } from "./admin-scenarios.js";
+import { runMessageScenarios } from "./message-scenarios.js";
+import { runRoleScenarios } from "./role-scenarios.js";
 import {
   firstDispatches,
   runScenarios,
@@ -44,16 +46,24 @@ afterAll(async () => {
 
 async function observe(target: Target) {
   targets.push(target);
-  const responses = await runScenarios(target);
-  return { responses, dispatches: firstDispatches(target) };
+  const responses = {
+    ...(await runScenarios(target)),
+    ...(await runRoleScenarios(target)),
+    ...(await runMessageScenarios(target)),
+  };
+  return { responses, dispatches: await dispatchesOf(target) };
 }
 
 async function observeAdmin(target: Target) {
   targets.push(target);
   const responses = await runAdminScenarios(target);
-  // Let the gateway deliver the dispatches the steps caused.
+  return { responses, dispatches: await dispatchesOf(target) };
+}
+
+async function dispatchesOf(target: Target) {
+  // Let the gateway deliver what the steps caused.
   await new Promise((r) => setTimeout(r, 1_000));
-  return { responses, dispatches: firstDispatches(target) };
+  return firstDispatches(target);
 }
 
 describe("scenarios against the mock", () => {
@@ -170,9 +180,15 @@ describe("scenarios against the mock", () => {
       getGuildSticker: 200,
       getSticker: 200,
       editSticker: 200,
+      sendSticker: 200,
       deleteSticker: 204,
       editBotUser: 200,
       editApplication: 200,
+      setAppIcon: 200,
+      appIconIsAvatar: 1,
+      appIconKeepsHash: 1,
+      badAppIcon: 400,
+      clearAppIcon: 200,
       openDm: 200,
       channelMemberPermissions: 200,
       channelRolePermissions: 200,
@@ -262,6 +278,57 @@ describe("scenarios against the mock", () => {
       roleOntoBotTop: 200,
       deleteRole: 204,
       deleteChannel: 200,
+      // role-scenarios.ts
+      newRolesAnnounceOthers: 0,
+      newRolesOrder: 3219,
+      moveRole: 200,
+      moveRoleAnnounces: 319,
+      moveRoleOrder: 2319,
+      moveRoleAboveBot: 400,
+      moveBotRole: 200,
+      moveBotRoleAnnounces: 9,
+      // message-scenarios.ts
+      pingByDefault: 200,
+      pingByDefaultReach: 111,
+      pingNobodyReach: 0,
+      pingUsersReach: 10,
+      pingInTextDisplayReach: 111,
+      pingConflict: 400,
+      pingUnknownKind: 400,
+      pingWithoutMentionEveryoneReach: 10,
+      editAddsPings: 200,
+      editAddsPingsReach: 111,
+      editSameTextReach: 111,
+      reply: 200,
+      replyReach: 10,
+      replyToMissing: 200,
+      replyWithoutHistory: 403,
+      sendNothing: 400,
+      sendBlank: 400,
+      editIntoNothing: 400,
+      sendFile: 200,
+      editReplacesFile: 1,
+      editRemovesFile: 0,
+      sendImageInEmbed: 200,
+      sendImageInEmbedFiles: 0,
+      sendFileWithoutAttachFiles: 403,
+      editFileWithoutAttachFiles: 403,
+      fileTypesKnown: 1,
+      sendNonce: 200,
+      nonceReturnsFirst: 1,
+      nonceTooLong: 400,
+      ttsWithoutPermission: 0,
+      sendStandardSticker: 200,
+      sendUnknownSticker: 400,
+      standardStickersKnown: 1,
+      forward: 200,
+      forwardWithContent: 400,
+      forwardFromUnknownChannel: 404,
+      editForward: 400,
+      createForum: 201,
+      forumPost: 201,
+      forumPostMessageCount: 0,
+      forumPostReach: 10,
     });
     expect(responses.sendWithoutPermission!.body).toMatchObject({
       code: 50013,
@@ -417,6 +484,11 @@ describe("admin scenarios against the mock", () => {
       unknownBan: 404,
       unpinMessage: 204,
       unpinMessageLegacy: 204,
+      webhookFile: 200,
+      webhookNothing: 400,
+      webhookPingNobodyReach: 0,
+      webhookPingReach: 10,
+      webhookRefusedName: 400,
     });
   }, 20_000);
 });

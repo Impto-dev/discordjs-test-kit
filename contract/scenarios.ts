@@ -12,12 +12,12 @@ const MANAGE_GUILD = 1n << 5n;
 const CONTRACT_SOUND =
   "T2dnUwACAAAAAAAAAAB1NCDHAAAAAKk6WkYBE09wdXNIZWFkAQE4AYC7AAAAAABPZ2dTAAAAAAAAAAAAAHU0IMcBAAAAI0qA4QE8T3B1c1RhZ3MMAAAATGF2ZjYzLjEuMTAyAQAAABwAAABlbmNvZGVyPUxhdmM2My4xLjEwMiBsaWJvcHVzT2dnUwAEeDkAAAAAAAB1NCDHAgAAAN0gujwQRTEsNzQ5LTI4MSwrMi4tGXiCAbdsfkDmAAAKvpqnvv+2hdcKceDda6DjxsXDMsZkHm5jUjpFDIpTj0QYsIxkq+yYlnlsVFMwVU6C5BbKWUnYxwldWXijP/esmIUDV0wlJ/WKw/WMdoevflpzXcfZ1s5DLQlJr2/POrQt+pViWY6ZIm/p7sN4m6MSUUUArNFV/6eRtPYcGJOKCT1PUU1wVpwEDuchPEkJ0n+JP8X8ocV+A3iboxG0HL+omxd8PsanS1kLdd2vT/Jw1SshsLXNMVag2dks7MR66Y3hHjevaYJ6r6R62qihX5Z4m6NfdZz8RdC0OAWcMxKhAbuEHU2z0ObjvosK82FS/jwKKgrJUOHKvDNQh42bz4rPBuL6eJujElOqRLrnpWWA9gdofhXZDzZZltPqqFzFclr1m3VfDAFtGLdGd6UmyovQMVFRuXLGN3kvQoVjeJujX3Wc/ElKIurCxscx5W+cdD1PCbIz63XEb8lJbT3RKfY138M79JGrDt6GeJujElbOI4h0kOQDb84xR2I9c+A3IgbpNSuJZYvT/YSVsThU1PvDIaEPRCdYfdOK/AZ4m6MRtBy/UlD/lDsbAOAkdr4YkiPAqSc2T+Cjkwj1/gmPRlcIBUEtsP5y9Goq4DMtu0N3BYUNi0ibKx91nPxFnnKRI2qUE6UNSymEaECWdnRhxDGtg4AviDrno+lRafTtNhrtYSNqGOhImyrSU6pEuBwG1e7q1NCm84ewhVjmjUtOW91FgNQ3HqhUX1uQqyz9YQf0kkibKx91nPxF70zhx2OetF0/Tq0WDWWhsJ+gw5JdS0X+4svTEloekNEuy+BImyrSU6pITqC1WAN4/dtG+Vq3ssoDzE1tq6wvJRw2HvTdJujCPTEmigy/+IZLw94qQEibKtG0HL9SKIDRXa0RNldzBJqDQtetG8DehVU3VTdPL0rkdgFWBPvIOLN8EFBImysfdZz8RdCz5Xl8SURzaJmJkVNg5vwHb9Galp4g31vj2ZEnT9mba/HjaEhIBdFHOi7/7MbdgOxVdrfB7UGDPZjobFdA";
 const MANAGE_CHANNELS = 1n << 4n;
-const ROLE_NAMES = ["contract role", "contract role, edited"];
+export const ROLE_NAMES = ["contract role", "contract role, edited"];
 const EVENT_NAME = "contract event";
 const EMOJI_NAMES = ["contract", "contract_edited"];
 const SOUND_NAMES = ["contract", "contract edited"];
 const COMMAND_NAME = "contract";
-const PNG =
+export const PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
 /** 320x320 solid PNG, the size Discord's sticker upload asks for. */
@@ -33,21 +33,34 @@ interface Named {
   name: string;
 }
 
-/** Raw REST as the bot: JSON in and out, retrying a 429 up to three times. */
-export function requester(target: Target) {
-  return async (
-    method: string,
-    path: string,
-    body?: unknown,
-  ): Promise<Observation> => {
+/** Not a response: a number both sides should agree on. A run compares statuses, never values. */
+export const value = (n: number | boolean): Observation => ({
+  status: Number(n),
+  body: null,
+});
+/** An answer whose shape another step compares, or that differs with what a server has. */
+export const brief = ({ status, body }: Observation): Observation =>
+  status < 400 ? { status, body: null } : { status, body };
+
+export type Call = (
+  method: string,
+  path: string,
+  /** Sent as JSON, or as a form when it's one. */
+  body?: unknown,
+) => Promise<Observation>;
+
+/** Raw REST as the bot, retrying a 429 up to three times. */
+export function requester(target: Target): Call {
+  return async (method, path, body) => {
+    const json = body && !(body instanceof FormData);
     for (let attempt = 0; ; attempt++) {
       const res = await fetch(`${target.api}${path}`, {
         method,
         headers: {
           authorization: `Bot ${target.token}`,
-          ...(body ? { "content-type": "application/json" } : {}),
+          ...(json ? { "content-type": "application/json" } : {}),
         },
-        body: body ? JSON.stringify(body) : undefined,
+        body: json ? JSON.stringify(body) : (body as FormData | undefined),
       });
       const text = await res.text();
       // A Cloudflare error page or an empty 429 isn't JSON; a throw here would skip the cleanup.
@@ -89,7 +102,7 @@ export async function runScenarios(
   // a timeout, a cancelled job) leaves some behind, so the run sweeps them before and after.
   const sweep = async () => {
     for (const c of await list<Named>(`${guild}/channels`))
-      if (/^contract-(\d+|spaced|voice)$/.test(c.name)) {
+      if (/^contract-(\d+|spaced|voice|forum)$/.test(c.name)) {
         // Stopped while it denied itself Manage Channels: lift that first or the delete is refused.
         await call("DELETE", `/channels/${c.id}/permissions/${target.botId}`);
         await call("DELETE", `/channels/${c.id}`);
@@ -122,22 +135,6 @@ export async function runScenarios(
       await call("PATCH", `${guild}/members/@me`, { nick: null });
   };
 
-  /** A multipart request, as discord.js sends a file upload. */
-  const callForm = async (method: string, path: string, form: FormData) => {
-    const res = await fetch(`${target.api}${path}`, {
-      method,
-      headers: { authorization: `Bot ${target.token}` },
-      body: form,
-    });
-    const text = await res.text();
-    let parsed: unknown = null;
-    try {
-      parsed = text ? JSON.parse(text) : null;
-    } catch {
-      parsed = { nonJson: text.slice(0, 200) };
-    }
-    return { status: res.status, body: parsed };
-  };
   const settle = () => new Promise((r) => setTimeout(r, 1_000));
 
   const out: Record<string, Observation> = {};
@@ -689,7 +686,7 @@ export async function runScenarios(
         new Blob([Buffer.from(STICKER_PNG, "base64")], { type: "image/png" }),
         "sticker.png",
       );
-      out.createSticker = await callForm("POST", `${guild}/stickers`, form);
+      out.createSticker = await call("POST", `${guild}/stickers`, form);
       const stickerId = (out.createSticker.body as { id?: string })?.id;
       if (stickerId) {
         out.getGuildSticker = await call(
@@ -703,6 +700,11 @@ export async function runScenarios(
           {
             name: STICKER_NAMES[1],
           },
+        );
+        out.sendSticker = await call(
+          "POST",
+          `/channels/${channelId}/messages`,
+          { sticker_ids: [stickerId] },
         );
         out.deleteSticker = await call(
           "DELETE",
@@ -725,6 +727,20 @@ export async function runScenarios(
     out.editApplication = await call("PATCH", "/applications/@me", {
       description: description ?? "",
     });
+    // The app's icon is the bot's avatar too. The contract app has neither, and is left with neither.
+    const setIcon = (icon: string | null) =>
+      call("PATCH", "/applications/@me", { icon });
+    const iconOf = ({ body }: Observation) =>
+      (body as { icon?: string | null }).icon;
+    const withIcon = await setIcon(PNG);
+    out.setAppIcon = brief(withIcon);
+    const { avatar } = (await call("GET", "/users/@me")).body as {
+      avatar: string | null;
+    };
+    out.appIconIsAvatar = value(!!avatar && avatar === iconOf(withIcon));
+    out.appIconKeepsHash = value(iconOf(await setIcon(PNG)) === avatar);
+    out.badAppIcon = await setIcon("data:image/png;base64,AAAA");
+    out.clearAppIcon = brief(await setIcon(null));
     // Opening a DM sends nothing; the guild owner is the one user both guilds have.
     const ownerId = (out.getGuild.body as { owner_id?: string })?.owner_id;
     if (ownerId)
@@ -973,7 +989,7 @@ export async function runScenarios(
     out.createRole = await call("POST", `/guilds/${target.guildId}/roles`, {
       name: ROLE_NAMES[0],
     });
-    // Not a response: the new role's position, which the mock puts at 1 (inferred).
+    // Not a response: the new role's position.
     out.createdRolePosition = {
       status: (out.createRole.body as { position?: number })?.position ?? -1,
       body: null,
@@ -1036,8 +1052,6 @@ export async function runScenarios(
     out.deleteChannel = await call("DELETE", `/channels/${channelId}`);
     await sweep();
   }
-  // Let the gateway deliver the dispatches the steps above caused.
-  await new Promise((r) => setTimeout(r, 1_000));
   return out;
 }
 

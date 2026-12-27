@@ -11,7 +11,7 @@ const SIGNATURES = /^(?:89504e47|ffd8ff|47494638|52494646.{8}57454250)/;
 /**
  * What a request's `field` does to a picture: its new hash, null to take it away, or undefined to
  * leave it alone. The test guild refused a data URI without an image in it on 2026-12-26, whatever
- * type it claimed, and ignored any other value. The same image giving the same hash is inferred.
+ * type it claimed, and ignored any other value. The same image gives the same hash there too.
  */
 export function pictureFrom(
   field: string,

@@ -1,3 +1,4 @@
+import { QUIET, reachOf, withFiles } from "./message-scenarios.js";
 import { requester, type Observation } from "./scenarios.js";
 import type { Target } from "./targets.js";
 
@@ -127,6 +128,17 @@ export async function runAdminScenarios(
           `${byToken}/messages/${posted}`,
         );
       }
+      // What a webhook writes: who it pings, a file, which it answers with the message even without
+      // `wait`, and a name it can't take.
+      const send = (body: object) => call("POST", `${byToken}?wait=true`, body);
+      const ping = { content: `<@${target.botId}>`, flags: QUIET };
+      out.webhookPingReach = reachOf(await send(ping));
+      out.webhookPingNobodyReach = reachOf(
+        await send({ ...ping, allowed_mentions: { parse: [] } }),
+      );
+      out.webhookFile = await call("POST", byToken, withFiles({}, ["a.txt"]));
+      out.webhookNothing = await send({});
+      out.webhookRefusedName = await send({ ...ping, username: "clyde" });
       out.deleteWebhook = await call("DELETE", `/webhooks/${hook.id}`);
     }
     const second = await call("POST", `${channel}/webhooks`, { name: NAME });
