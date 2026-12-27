@@ -105,6 +105,7 @@ it("has no rules to accept for a member who already did, nor for another bot", a
   // Arrange
   const { discord, server, client } = await world();
   const alice = discord.member(server, "Alice");
+  await discord.waitForIdle(); // Alice's own join is heard before.
   const joined = once(client, Events.GuildMemberAdd);
   discord.member(server, "Carl-bot", { bot: true, acceptedRules: false });
 
@@ -113,5 +114,6 @@ it("has no rules to accept for a member who already did, nor for another bot", a
 
   // Assert
   expect(again).toThrow("Alice has no rules to accept in g");
-  expect((await joined)[0].pending).toBe(false);
+  const [bot] = await joined;
+  expect([bot.user.username, bot.pending]).toEqual(["Carl-bot", false]);
 });

@@ -451,7 +451,7 @@ export interface Member<G extends string = string> extends Handle<"member", G> {
   ): void;
   /**
    * Moves a role right above or below another one, or the bot's highest role (`"bot"`). Needs Manage
-   * Roles and a role above both. The bot hears `roleUpdate` for each role whose position changed.
+   * Roles, a role above it, and a place for it below their own highest. The bot hears `roleUpdate` for each role whose position changed.
    * @example owner.moveRole(vip, { above: "bot" }); // the bot can't hand out vip any more
    */
   moveRole(
@@ -1686,7 +1686,9 @@ class MemberActor {
   private roleOf(role: Role) {
     const found = this.guild().roles.get(role.id);
     if (!found)
-      throw new Error(`discordjs-test-kit: role ${role.name} was deleted`);
+      throw new Error(
+        `discordjs-test-kit: ${this.guild().name} has no role ${role.name}: it was deleted, or it's another server's`,
+      );
     return found;
   }
 

@@ -86,6 +86,16 @@ export async function runRoleScenarios(
         await call("PATCH", path, [{ id: own.id, position: top + 1 }]),
       );
     });
+
+    // Either way of naming a color sets both.
+    const setsBoth = async (wanted: number, body: object) => {
+      const { color, colors } = (
+        await call("PATCH", `${path}/${lowest!.id}`, body)
+      ).body as APIRole;
+      return value(color === wanted && colors.primary_color === wanted);
+    };
+    out.roleColors = await setsBoth(255, { colors: { primary_color: 255 } });
+    out.roleColor = await setsBoth(65280, { color: 65280 });
   } finally {
     for (const id of made) await call("DELETE", `${path}/${id}`);
   }

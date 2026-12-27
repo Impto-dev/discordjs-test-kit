@@ -226,12 +226,19 @@ export function moderateRole(
     name = role.name,
     permissions = BigInt(role.permissions),
     mentionable = role.mentionable,
+    ...others
   }: {
     name?: string | undefined;
     permissions?: bigint | undefined;
     mentionable?: boolean | undefined;
   },
 ) {
+  // Types stop these. In JavaScript, one left out in silence would fail the test for another reason.
+  const [other] = Object.keys(others);
+  if (other)
+    throw new Error(
+      `discordjs-test-kit: editRole can't change ${other}: it takes name, permissions, mentionable`,
+    );
   requireReach(mock, guild, moderator, [role], `edit ${role.name}`);
   const missing =
     permissions &

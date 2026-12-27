@@ -677,7 +677,9 @@ it("counts each role's members, leaving out @everyone", async () => {
 /** The roles from the lowest, with the number Discord gives each. */
 const numbered = (record: { roles: Map<string, APIRole> }) =>
   [...record.roles.values()]
-    .toSorted((a, b) => a.position - b.position || Number(b.id) - Number(a.id))
+    .toSorted(
+      (a, b) => a.position - b.position || Number(BigInt(b.id) - BigInt(a.id)),
+    )
     .map((role) => `${role.name} ${role.position}`);
 
 it("puts new roles at position 1 without renumbering the others, the older above the newer", async () => {

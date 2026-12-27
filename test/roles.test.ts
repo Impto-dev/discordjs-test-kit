@@ -4,6 +4,8 @@ import {
   Client,
   Events,
   GatewayIntentBits,
+  Routes,
+  type APIRole,
   type GuildAuditLogsEntry,
 } from "discord.js";
 import { expect, it } from "vitest";
@@ -112,14 +114,15 @@ it("refuses to give a role to a member without Manage Roles, or one that isn't b
   // Arrange
   const { discord, server, vip, alice, mod } = await world();
   const admins = discord.role(server, "admins");
+  const bob = discord.member(server, "Bob", { roles: [admins] });
 
   // Act
-  const withoutPermission = () => alice.giveRole(mod, vip);
+  const withoutPermission = () => bob.giveRole(mod, vip);
   const above = () => mod.giveRole(alice, admins);
 
   // Assert
   expect(withoutPermission).toThrow(
-    "Alice can't give Mod vip: it needs Manage Roles and a role above vip",
+    "Bob can't give Mod vip: it needs Manage Roles and a role above vip",
   );
   expect(above).toThrow(
     "Mod can't give Alice admins: it needs Manage Roles and a role above admins",
@@ -341,7 +344,7 @@ it("says what's wrong with a move that can't be made", async () => {
   expect(nowhere).toThrow("moveRole needs { above } or { below }");
 });
 
-it("names a role the bot deleted", async () => {
+it("names a role that isn't in the server any more", async () => {
   // Arrange
   const { guild, vip, alice, owner } = await world();
   await guild.roles.delete(vip.id);
@@ -350,5 +353,38 @@ it("names a role the bot deleted", async () => {
   const given = () => owner.giveRole(alice, vip);
 
   // Assert
-  expect(given).toThrow("role vip was deleted");
+  expect(given).toThrow("g has no role vip: it was deleted");
+});
+
+it("names what editRole can't change", async () => {
+  // Arrange
+  const { vip, owner } = await world();
+
+  // Act
+  const colored = () => owner.editRole(vip, { color: 0xff0000 } as never);
+
+  // Assert
+  expect(colored).toThrow("editRole can't change color");
+});
+
+it("gives a role its color, whichever way the bot names it", async () => {
+  // Arrange
+  const { client, guild } = await world();
+  const path = Routes.guildRoles(guild.id);
+
+  // Act
+  const red = await guild.roles.create({
+    name: "red",
+    colors: { primaryColor: 0xff0000 },
+  });
+  const created = red.color;
+  await red.setColors({ primaryColor: 0x0000ff });
+  const old = (await client.rest.post(path, {
+    body: { name: "green", color: 0x00ff00 },
+  })) as APIRole;
+
+  // Assert
+  expect([created, red.color]).toEqual([0xff0000, 0x0000ff]);
+  expect(red.colors.secondaryColor).toBeNull();
+  expect(old.colors.primary_color).toBe(0x00ff00);
 });

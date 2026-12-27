@@ -513,7 +513,33 @@ export function registerMemberRoutes(
   const grantable = (guild: GuildRecord, permissions: unknown) =>
     permissions == null ||
     botHas(guild, BigInt(permissions as string | number));
-  const ROLE_FIELDS = ["name", "permissions", "colors", "hoist", "mentionable"];
+  const ROLE_FIELDS = [
+    "name",
+    "permissions",
+    "color",
+    "colors",
+    "hoist",
+    "mentionable",
+  ];
+  // Either names both on the role, on create and on edit (test guild, 2026-12-26). `colors` winning
+  // over `color`, and a null one changing nothing, are inferred.
+  const roleColors = ({ color, colors }: Record<string, unknown>) => {
+    const given = (colors ??
+      (color == null ? undefined : { primary_color: color })) as
+      | Partial<APIRole["colors"]>
+      | undefined;
+    if (!given) return {};
+    const { primary_color = 0 } = given;
+    return {
+      color: primary_color,
+      colors: {
+        secondary_color: null,
+        tertiary_color: null,
+        ...given,
+        primary_color,
+      },
+    };
+  };
 
   // docs.discord.food/resources/guild#list-guild-roles: every role. "User must be a member of the guild."
   rest.route(
@@ -630,9 +656,11 @@ export function registerMemberRoutes(
       )
         return respond.missingPermissions();
       const everyone = guild.roles.get(guild.id)!;
+      const { color: _, colors: __, ...settings } = body;
       const role: APIRole = {
         ...everyone,
-        ...body,
+        ...settings,
+        ...roleColors(body),
         id: snowflake(),
         name: (body.name as string | undefined) ?? "new role",
         permissions: String(body.permissions ?? everyone.permissions),
@@ -665,13 +693,14 @@ export function registerMemberRoutes(
         !grantable(guild, body.permissions)
       )
         return respond.missingPermissions();
-      const { permissions, ...changes } = body;
+      const { permissions, color: _, colors: __, ...changes } = body;
       editRole(
         mock,
         guild,
         role,
         {
           ...changes,
+          ...roleColors(body),
           ...(permissions == null ? {} : { permissions: String(permissions) }),
         },
         { id: bot, reason: reasonOf(req) },
