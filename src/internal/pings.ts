@@ -22,11 +22,12 @@ const EVERYTHING = Object.values(AllowedMentionsTypes);
 
 /**
  * Text in code pings nobody: a run of backticks up to the next run of the same length, on one line
- * or many. A backtick that's escaped, or never closed, opens nothing.
+ * or many. A backtick that's escaped, or never closed, opens nothing. The lookbehind tries a run once,
+ * from its first backtick: trying each of 2,000 takes seconds.
  */
 const withoutCode = (text: string) =>
   text.replaceAll(
-    /\\[^]|(`+)(?:[^]*?[^`])\1(?!`)/g,
+    /\\[^]|(?<!(?<!\\)`)(`+)(?:[^]*?[^`])\1(?!`)/g,
     (match: string, ticks: string | undefined) => (ticks ? " " : match),
   );
 
