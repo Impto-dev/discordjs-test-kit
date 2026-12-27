@@ -50,7 +50,8 @@ Add tests for this discord.js bot with discordjs-test-kit.
 4. Write one test per thing a user does with the bot: each slash command, button and message
    flow, acting as members and asserting what they see.
 5. Run the tests. If one fails with "unhandled requests", the kit doesn't model that Discord
-   route yet: tell me which, and don't stub it. If one fails on the bot's behaviour, show me.
+   route or field yet: tell me which, and don't stub it. If one fails on the bot's behaviour,
+   show me.
 ```
 
 To keep the skill loaded in later sessions: `npm i -D skills-npm && npx skills-npm setup`.
@@ -102,7 +103,7 @@ If your app hasn't turned on a privileged intent in the Developer Portal, say so
 
 ## Discord API coverage
 
-The share of Discord's API the kit's tests reach at each release, counting the REST routes a bot can call and the gateway events. If your bot calls a route the kit doesn't model, the test fails and names the route. [What's missing](site/src/content/docs/reference/missing.md) lists the rest.
+The share of Discord's API the kit's tests reach at each release, counting the REST routes a bot can call and the gateway events. If your bot calls a route, or sends a field, the kit doesn't model, the test fails and names it. [What's missing](site/src/content/docs/reference/missing.md) lists the rest.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/coverage-dark.svg">
@@ -113,6 +114,6 @@ The share of Discord's API the kit's tests reach at each release, counting the R
 
 - [Every action](site/src/content/docs/reference/actions.md) a test can take, with what it returns
 - [Discord rules the kit enforces](site/src/content/docs/reference/discord-rules.md), by area
-- [What's missing](site/src/content/docs/reference/missing.md) from Discord's API, by area and route by route
+- [What's missing](site/src/content/docs/reference/missing.md) from Discord's API: areas, fields, and every route and event
 - [Discord failing](site/src/content/docs/recipes/discord-failing.mdx): 5xx, rate limits, lost sessions
 - [Testing guide](skills/discordjs-test-kit/SKILL.md): the skill agents read

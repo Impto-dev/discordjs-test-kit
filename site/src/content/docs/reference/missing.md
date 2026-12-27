@@ -1,9 +1,9 @@
 ---
 title: What's missing
-description: The parts of Discord's API the kit doesn't cover yet.
+description: The routes, events and fields of Discord's API the kit doesn't cover yet.
 ---
 
-At 0.7.0 the kit's tests reach 197 of the 213 REST routes a bot can call, and 66 of the 79 gateway events. If your bot calls a route the kit doesn't model, the test fails and names the route.
+At 0.7.0 the kit's tests reach 197 of the 213 REST routes a bot can call, and 66 of the 79 gateway events. If your bot calls a route the kit doesn't model, the test fails and names the route. A covered route can still lack a [field](#fields): when your bot sends one, the test fails and names the field.
 
 Only calls a test makes through discord.js count. A route the kit answers but no test calls is listed here as missing. Another 15 routes need a user or OAuth2 token, which a bot doesn't have, so they're left out of the 213.
 
@@ -11,10 +11,54 @@ Only calls a test makes through discord.js count. A route the kit answers but no
 
 - **Paid apps.** The entitlement and subscription events. The routes are covered.
 - **Server integrations** such as Twitch and YouTube: their events.
-- **Lists Discord fills in.** Sticker packs. The kit would have to make up their contents.
+- **Lists Discord fills in.** Sticker packs. The kit would have to make up their contents. The bot can send Discord's own stickers, but not fetch one with `client.fetchSticker(id)`.
 - **App identities.** Application identities and activity instances.
 - **Also:** group DM members, message search, invite target users, GitHub- and Slack-compatible webhooks, the soundboard sounds update event, `CHANNEL_INFO` and `RATE_LIMITED`.
 - discord.js partials.
+
+## Fields
+
+Named as in Discord's API, which is how the failure prints them: `a message's shared_client_theme`.
+
+### On a message
+
+The test fails when the bot:
+
+- sends a voice message or a `shared_client_theme`
+- adds a poll to a message by editing it, unless it's the first edit of a deferred reply, or changes a poll
+- puts a poll or a reply on a forum post's first message
+- posts in a thread or a forum through a webhook (`thread_id`, `thread_name`, `applied_tags`)
+- gives a webhook its own `avatar`; the `avatar_url` of one message is covered
+
+A message the bot reads lacks these, and the test doesn't fail:
+
+- an image's width, height and placeholder, and an embed's `type`
+- the embed Discord adds for a link in the text
+- `position` in a thread, and the deprecated `stickers` (`sticker_items` is there)
+- a user's flags, banner, colors, decorations and server tag
+
+### On other requests
+
+Any field that isn't listed fails the test.
+
+| Request                   | Fields the kit reads                                                                                                                                          |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Edit the app              | `description`, `icon`                                                                                                                                         |
+| Edit the bot's account    | `username`, `avatar`                                                                                                                                          |
+| Edit the bot's own member | `nick`                                                                                                                                                        |
+| Edit a member             | All but `flags`                                                                                                                                               |
+| Bulk ban                  | `user_ids`                                                                                                                                                    |
+| Edit a server             | `name`                                                                                                                                                        |
+| Create a channel          | `name`, `type` (text, voice, stage, forum or category), `topic`, `nsfw`, `rate_limit_per_user`, `user_limit`, `bitrate`, `parent_id`, `permission_overwrites` |
+| Edit a channel            | `name`, `topic`, `nsfw`, `rate_limit_per_user`, `parent_id`, `permission_overwrites`, `lock_permissions`                                                      |
+| Edit a thread             | `name`, `archived`, `locked`, `auto_archive_duration`, `applied_tags`                                                                                         |
+| Create or edit a role     | `name`, `permissions`, `colors`, `hoist`, `mentionable`                                                                                                       |
+| Create an invite          | `max_age`, `max_uses`, `temporary`, `unique`                                                                                                                  |
+| Create or edit a webhook  | `name`, and `channel_id` in an edit                                                                                                                           |
+| Create a scheduled event  | All but `recurrence_rule`                                                                                                                                     |
+| Edit a scheduled event    | `name`, `description`, `status`, `scheduled_start_time`, `scheduled_end_time`, `entity_metadata`, `privacy_level`, `image`                                    |
+
+Some values aren't covered either, such as a stage's scheduled event. [Discord rules the kit enforces](/reference/discord-rules/) names them by area, as unmodelled requests.
 
 ## Every route and event
 

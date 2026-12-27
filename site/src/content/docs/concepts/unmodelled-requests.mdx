@@ -5,10 +5,12 @@ sidebar:
   order: 4
 ---
 
-When the bot sends a request the kit doesn't model, the kit never answers it with a guess: the request fails, and the test fails at teardown, naming the route.
+When the bot sends a request the kit doesn't model, the kit never answers it with a guess: the request fails, and the test fails at teardown, naming the route. A field the kit doesn't model fails the same way, by name, even on a route it knows:
 
 ```
-unhandled requests: GET /guilds/:id/scheduled-events
+discordjs-test-kit: unhandled requests:
+  GET /sticker-packs
+  a message's shared_client_theme
 ```
 
 The alternative, a lenient default, lets a broken bot's test pass. A test that passes here should mean the bot works on Discord.
@@ -23,4 +25,4 @@ Errors name things by their text and list what exists, so the fix is usually in 
 
 ## When you hit one
 
-Report it. Don't route around it with `vi.mock`: the point is that the bot runs as it ships.
+Look it up in [What's missing](/reference/missing/), then report it. Don't route around it with `vi.mock`: the point is that the bot runs as it ships.
