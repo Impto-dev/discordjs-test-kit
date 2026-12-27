@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -22,8 +21,8 @@ import {
   type APIChannel,
   type APIAutoPopulatedSelectMenuComponent,
   type APIButtonComponent,
-  type APIGuildMember,
   type APIComponentInLabel,
+  type APIGuildMember,
   type APIMessage,
   type APIMessageComponent,
   type APIModalInteractionResponseCallbackData,
@@ -44,6 +43,7 @@ import { registerExpressionRoutes } from "./expressions.js";
 import { Gateway } from "./gateway.js";
 import { registerGuildSettingsRoutes } from "./guild-settings.js";
 import { registerGuildRoutes } from "./guilds.js";
+import { pictureFrom } from "./images.js";
 import { deleteInvite, registerInviteRoutes } from "./invites.js";
 import {
   channelEditError,
@@ -1942,12 +1942,22 @@ export class DiscordMock {
       "/users/@me",
       authed(() => respond.json(state.bot)),
     );
-    // docs.discord.food/resources/user#modify-current-user: returns the user and fires USER_UPDATE
-    // (gateway-events#user-update, no intent). A bot changes `username` (2-32 characters) and
-    // `avatar` (image data or null); the other fields are for user accounts or premium, so they're
-    // a Gap. The `token` field the docs add is a user account's new token: a bot's doesn't change,
-    // so it's left out (inferred). A bad username or image answering 50035 is inferred.
-    // `image/jpg` is accepted: discord.js's resolveBase64 labels every file it reads that way.
+    // The bot's own user changed: USER_UPDATE (gateway-events#user-update, no intent), then
+    // GUILD_MEMBER_UPDATE in each server when its picture did. The test guild sent both on 2026-12-26,
+    // and only the first when the picture was already gone.
+    const announceBot = (oldAvatar: string | null) => {
+      this.gateway.dispatch(GatewayDispatchEvents.UserUpdate, state.bot);
+      if (state.bot.avatar === oldAvatar) return;
+      for (const guild of state.guilds.values()) {
+        const member = guild.members.get(state.bot.id);
+        if (member) this.announceMember(guild, member);
+      }
+    };
+    // docs.discord.food/resources/user#modify-current-user: returns the user. A bot changes
+    // `username` (2-32 characters) and `avatar` (image data or null); the other fields are for user
+    // accounts or premium, so they're a Gap. The `token` field the docs add is a user account's new
+    // token: a bot's doesn't change, so it's left out (inferred). A bad username answering 50035, and
+    // an image that isn't one being refused as an app icon is, are inferred.
     rest.route(
       "PATCH",
       "/users/@me",
@@ -1964,17 +1974,12 @@ export class DiscordMock {
             body.username.length > 32)
         )
           return respond.invalidFormBody();
-        if (
-          "avatar" in body &&
-          body.avatar !== null &&
-          !/^data:image\/(png|jpe?g|gif|webp);base64,/.test(String(body.avatar))
-        )
-          return respond.invalidFormBody();
+        const picture = pictureFrom("avatar", body.avatar);
+        if (picture.answer) return picture.answer;
+        const { avatar } = state.bot;
         if ("username" in body) state.bot.username = body.username as string;
-        if ("avatar" in body)
-          state.bot.avatar =
-            body.avatar === null ? null : randomBytes(16).toString("hex");
-        this.gateway.dispatch(GatewayDispatchEvents.UserUpdate, state.bot);
+        if (picture.hash !== undefined) state.bot.avatar = picture.hash;
+        announceBot(avatar);
         return respond.json(state.bot);
       }),
     );
@@ -1984,7 +1989,7 @@ export class DiscordMock {
     const application = () => ({
       id: state.applicationId,
       name: state.bot.username,
-      icon: null,
+      icon: state.applicationIcon,
       description: state.applicationDescription,
       bot_public: true,
       bot_require_code_grant: false,
@@ -2011,22 +2016,30 @@ export class DiscordMock {
       authed(() => respond.json(application())),
     );
     // docs.discord.food/resources/application, Modify Current Application: every param is
-    // optional and it "Returns the updated application object on success". Only the description
-    // is modelled; neither docs.discord.food nor Discord's docs give it a length limit, so none is
-    // enforced (inferred, not checked).
+    // optional and it "Returns the updated application object on success". Only the description and
+    // the icon are modelled; neither docs.discord.food nor Discord's docs give the description a
+    // length limit, so none is enforced (inferred, not checked). The icon becomes the bot's avatar
+    // too, under the same hash, and taking it away takes both (test guild, 2026-12-26).
     rest.route(
       "PATCH",
       "/applications/@me",
       authed((req) => {
         const body = (req.body ?? {}) as Record<string, unknown>;
-        const other = Object.keys(body).find(
-          (key) => key !== "description" && body[key] !== undefined,
+        const { description, icon, ...others } = body;
+        const other = Object.keys(others).find(
+          (key) => others[key] !== undefined,
         );
         if (other) return rest.gap(`modify current application ${other}`);
-        if ("description" in body) {
-          if (body.description !== null && typeof body.description !== "string")
-            return respond.invalidFormBody();
-          state.applicationDescription = body.description ?? "";
+        if (description != null && typeof description !== "string")
+          return respond.invalidFormBody();
+        const picture = pictureFrom("icon", icon);
+        if (picture.answer) return picture.answer;
+        if (description !== undefined)
+          state.applicationDescription = description ?? "";
+        if (picture.hash !== undefined) {
+          const { avatar } = state.bot;
+          state.applicationIcon = state.bot.avatar = picture.hash;
+          announceBot(avatar);
         }
         return respond.json(application());
       }),

@@ -212,6 +212,8 @@ export class DiscordState extends EventEmitter<{
   readonly applicationId: string;
   /** The app's description, which a bot can rewrite with PATCH /applications/@me. */
   applicationDescription = "";
+  /** The application icon's hash. */
+  applicationIcon: string | null = null;
   /** The app's linked-role metadata records, set with PUT role-connections/metadata. */
   applicationRoleConnectionMetadata: APIApplicationRoleConnectionMetadata[] =
     [];

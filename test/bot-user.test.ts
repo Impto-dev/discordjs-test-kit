@@ -67,6 +67,98 @@ it("sets the bot's avatar from a file, which discord.js sends as image/jpg", asy
   expect(user.avatar).toMatch(/^[0-9a-f]{32}$/);
 });
 
+/** What Discord sends the bot from now on, in order. */
+function heard() {
+  const events: string[] = [];
+  client.on(Events.Raw, (packet: { t: string | null }) => {
+    if (packet.t) events.push(packet.t);
+  });
+  return events;
+}
+
+it("sets the app's icon, which becomes the bot's avatar too", async () => {
+  // Arrange
+  await login();
+  const events = heard();
+
+  // Act
+  const app = await client.application!.edit({
+    icon: Buffer.from(PNG.split(",")[1]!, "base64"),
+  });
+  await mock.waitForIdle();
+
+  // Assert
+  expect(app.icon).toMatch(/^[0-9a-f]{32}$/);
+  expect(client.user!.avatar).toBe(app.icon);
+  expect(events).toEqual(["USER_UPDATE", "GUILD_MEMBER_UPDATE"]);
+});
+
+it("takes the app's icon away, and the bot's avatar with it", async () => {
+  // Arrange
+  await login();
+  await client.application!.edit({ icon: PNG });
+
+  // Act
+  const app = await client.application!.edit({ icon: null });
+  await mock.waitForIdle();
+
+  // Assert
+  expect([app.icon, client.user!.avatar]).toEqual([null, null]);
+});
+
+it("leaves the app's icon alone when the bot changes its avatar", async () => {
+  // Arrange
+  await login();
+  const events = heard();
+
+  // Act
+  await client.user!.setAvatar(PNG);
+  await mock.waitForIdle();
+  const app = await client.application!.fetch();
+
+  // Assert
+  expect(app.icon).toBeNull();
+  expect(events).toEqual(["USER_UPDATE", "GUILD_MEMBER_UPDATE"]);
+});
+
+it("refuses a picture that isn't an image, whatever type it claims", async () => {
+  // Arrange
+  await login();
+  const notAnImage = "data:image/png;base64,AAAA";
+
+  // Act
+  const icon = client.application!.edit({ icon: notAnImage });
+  const avatar = client.user!.setAvatar(notAnImage);
+
+  // Assert
+  const errors = (field: string) => ({
+    [field]: {
+      _errors: [{ code: "IMAGE_INVALID", message: "Invalid image data" }],
+    },
+  });
+  await expect(icon).rejects.toMatchObject({
+    code: 50035,
+    rawError: { errors: errors("icon") },
+  });
+  await expect(avatar).rejects.toMatchObject({
+    code: 50035,
+    rawError: { errors: errors("avatar") },
+  });
+});
+
+it("ignores a picture that isn't image data, as Discord does", async () => {
+  // Arrange
+  await login();
+  const { icon } = await client.application!.edit({ icon: PNG });
+
+  // Act
+  const body = { icon: "https://example.com/icon.png" };
+  await client.rest.patch(Routes.currentApplication(), { body });
+
+  // Assert
+  expect((await client.application!.fetch()).icon).toBe(icon);
+});
+
 it("refuses a one-letter username", async () => {
   // Arrange
   await login();
