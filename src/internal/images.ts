@@ -1,30 +1,25 @@
 import { createHash } from "node:crypto";
-import { formError } from "./limits.js";
-import type { RestResponse } from "./rest.js";
 
 /**
- * How a PNG, a JPEG, a GIF and a WebP file start, in hex. docs.discord.food/reference#cdn-data names
- * the first three; WebP is inferred.
+ * A PNG, a JPEG, a GIF or a WebP, up to where the picture itself begins. As an app's icon, the test
+ * guild refused a file cut before that and took a PNG cut after it (2026-12-26).
  */
-const SIGNATURES = /^(?:89504e47|ffd8ff|47494638|52494646.{8}57454250)/;
+const PICTURE =
+  /^(?:\x89PNG.*IDAT|\xff\xd8\xff.*\xff\xda|GIF8.*,|RIFF.{4}WEBPVP8)/s;
 
 /**
- * What a request's `field` does to a picture: its new hash, null to take it away, or undefined to
- * leave it alone. The test guild refused a data URI without an image in it on 2026-12-26, whatever
- * type it claimed, and ignored any other value. The same image gives the same hash there too.
+ * What a picture in a request changes: its new hash, null to take the picture away, or undefined to
+ * leave it alone. `broken` is a data URI without a picture in it, whatever type it claims. Checked
+ * on the test guild on 2026-12-26, where the same image gave the same hash too.
  */
-export function pictureFrom(
-  field: string,
-  value: unknown,
-): { hash?: string | null; answer?: RestResponse } {
-  if (value === null) return { hash: null };
+export function pictureFrom(value: unknown): {
+  hash?: string | null;
+  broken?: true;
+} {
+  if (value === null || value === "") return { hash: null };
   if (typeof value !== "string" || !value.startsWith("data:")) return {};
   const image = Buffer.from(value.slice(value.indexOf(",") + 1), "base64");
-  if (!SIGNATURES.test(image.subarray(0, 12).toString("hex")))
-    return {
-      answer: formError([
-        { path: [field], code: "IMAGE_INVALID", message: "Invalid image data" },
-      ]),
-    };
+  if (!PICTURE.test(image.toString("latin1")))
+    return { hash: null, broken: true };
   return { hash: createHash("md5").update(image).digest("hex") };
 }

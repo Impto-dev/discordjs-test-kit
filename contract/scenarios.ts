@@ -728,6 +728,7 @@ export async function runScenarios(
       description: description ?? "",
     });
     // The app's icon is the bot's avatar too. The contract app has neither, and is left with neither.
+    const pngHeader = "data:image/png;base64,iVBORw0KGgo=";
     const setIcon = (icon: string | null) =>
       call("PATCH", "/applications/@me", { icon });
     const iconOf = ({ body }: Observation) =>
@@ -740,6 +741,19 @@ export async function runScenarios(
     out.appIconIsAvatar = value(!!avatar && avatar === iconOf(withIcon));
     out.appIconKeepsHash = value(iconOf(await setIcon(PNG)) === avatar);
     out.badAppIcon = await setIcon("data:image/png;base64,AAAA");
+    out.cutAppIcon = await setIcon(pngHeader);
+    // Discord limits how often this route sets a picture, so the avatar comes with the icon.
+    const tryAvatar = async (name: string, picture: string) => {
+      await setIcon(PNG);
+      const answer = await call("PATCH", "/users/@me", { avatar: picture });
+      out[name] = brief(answer);
+      out[`${name}Kept`] = value(
+        !!(answer.body as { avatar?: string | null }).avatar,
+      );
+    };
+    await tryAvatar("avatarNotImageData", "nope");
+    await tryAvatar("avatarEmpty", "");
+    await tryAvatar("avatarBroken", pngHeader);
     out.clearAppIcon = brief(await setIcon(null));
     // Opening a DM sends nothing; the guild owner is the one user both guilds have.
     const ownerId = (out.getGuild.body as { owner_id?: string })?.owner_id;

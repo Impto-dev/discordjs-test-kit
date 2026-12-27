@@ -49,6 +49,7 @@ import { deleteInvite, registerInviteRoutes } from "./invites.js";
 import {
   channelEditError,
   choicesLimitError,
+  formError,
   modalLimitError,
 } from "./limits.js";
 import { banUser, kickMember, registerMemberRoutes } from "./members.js";
@@ -1984,8 +1985,8 @@ export class DiscordMock {
     // docs.discord.food/resources/user#modify-current-user: returns the user. A bot changes
     // `username` (2-32 characters) and `avatar` (image data or null); the other fields are for user
     // accounts or premium, so they're a Gap. The `token` field the docs add is a user account's new
-    // token: a bot's doesn't change, so it's left out (inferred). A bad username answering 50035, and
-    // an image that isn't one being refused as an app icon is, are inferred.
+    // token: a bot's doesn't change, so it's left out (inferred). A bad username answering 50035 is
+    // inferred. A broken picture isn't refused: it takes the avatar away (test guild, 2026-12-26).
     rest.route(
       "PATCH",
       "/users/@me",
@@ -2002,8 +2003,7 @@ export class DiscordMock {
             body.username.length > 32)
         )
           return respond.invalidFormBody();
-        const picture = pictureFrom("avatar", body.avatar);
-        if (picture.answer) return picture.answer;
+        const picture = pictureFrom(body.avatar);
         const { avatar } = state.bot;
         if ("username" in body) state.bot.username = body.username as string;
         if (picture.hash !== undefined) state.bot.avatar = picture.hash;
@@ -2060,8 +2060,15 @@ export class DiscordMock {
         if (other) return rest.gap(`modify current application ${other}`);
         if (description != null && typeof description !== "string")
           return respond.invalidFormBody();
-        const picture = pictureFrom("icon", icon);
-        if (picture.answer) return picture.answer;
+        const picture = pictureFrom(icon);
+        if (picture.broken)
+          return formError([
+            {
+              path: ["icon"],
+              code: "IMAGE_INVALID",
+              message: "Invalid image data",
+            },
+          ]);
         if (description !== undefined)
           state.applicationDescription = description ?? "";
         if (picture.hash !== undefined) {

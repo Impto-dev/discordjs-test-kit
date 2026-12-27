@@ -121,30 +121,49 @@ it("leaves the app's icon alone when the bot changes its avatar", async () => {
   expect(events).toEqual(["USER_UPDATE", "GUILD_MEMBER_UPDATE"]);
 });
 
-it("refuses a picture that isn't an image, whatever type it claims", async () => {
-  // Arrange
-  await login();
-  const notAnImage = "data:image/png;base64,AAAA";
+// Neither holds a picture: text claiming to be a PNG, and a PNG cut after its first 8 bytes.
+const BROKEN = [
+  "data:image/png;base64,AAAA",
+  "data:image/png;base64,iVBORw0KGgo=",
+];
 
-  // Act
-  const icon = client.application!.edit({ icon: notAnImage });
-  const avatar = client.user!.setAvatar(notAnImage);
+it.each(BROKEN)(
+  "refuses a broken picture as the app's icon: %s",
+  async (icon) => {
+    // Arrange
+    await login();
 
-  // Assert
-  const errors = (field: string) => ({
-    [field]: {
-      _errors: [{ code: "IMAGE_INVALID", message: "Invalid image data" }],
-    },
-  });
-  await expect(icon).rejects.toMatchObject({
-    code: 50035,
-    rawError: { errors: errors("icon") },
-  });
-  await expect(avatar).rejects.toMatchObject({
-    code: 50035,
-    rawError: { errors: errors("avatar") },
-  });
-});
+    // Act
+    const edited = client.application!.edit({ icon });
+
+    // Assert
+    await expect(edited).rejects.toMatchObject({
+      code: 50035,
+      rawError: {
+        errors: {
+          icon: {
+            _errors: [{ code: "IMAGE_INVALID", message: "Invalid image data" }],
+          },
+        },
+      },
+    });
+  },
+);
+
+it.each(BROKEN)(
+  "takes the bot's avatar away for a broken one: %s",
+  async (avatar) => {
+    // Arrange
+    await login();
+    await client.user!.setAvatar(PNG);
+
+    // Act
+    const user = await client.user!.setAvatar(avatar);
+
+    // Assert
+    expect(user.avatar).toBeNull();
+  },
+);
 
 it("ignores a picture that isn't image data, as Discord does", async () => {
   // Arrange
