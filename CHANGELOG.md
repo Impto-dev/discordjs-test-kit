@@ -10,7 +10,13 @@ These bots work in the kit but not on Discord, so their tests now fail:
 
 - Sending a file takes Attach Files (50013), in an edit too. If your bot's invite grants it, add `Permission.AttachFiles` to the `permissions` of `discord.start`.
 - A message with nothing in it, or only spaces, is refused (50006) by every call that sends or edits one.
-- A sticker that is neither the server's nor one of Discord's own is refused (50081).
+- An embed with nothing to show is refused (50035): an empty one, or one with only a color, a timestamp or a link. So is one whose `url` or image isn't a url.
+- A sticker that is neither the server's nor one of Discord's own is refused (50081), and so is a sticker in an edit (50080).
+- A file over 20 MiB is refused (40005). More than 10 files, a description over 1,024 characters and `attachments` naming a file that isn't there are 50035.
+- `allowedMentions` is refused (50035) when it lists users or roles and has their type in `parse` too, has an unknown type, or lists over 100 ids.
+- Components V2 are refused (50035) with no components, an `attachment://` naming no file, or a File showing any other url.
+- A webhook message is refused (50035) when its `username` contains "discord" or "clyde" or is over 80 characters, or its `avatarURL` isn't a web address.
+- A nonce over 25 characters is refused (50035).
 - Replying without Read Message History is refused with 160002, not 50013.
 - Moving a role above the bot's is refused with status 400, not 403. The code is still 50013.
 
@@ -19,12 +25,13 @@ A test also fails now when the bot sends a field the kit doesn't model, such as 
 What a bot or a test reads can differ from before:
 
 - Messages say whom they ping: `mentions`, `mention_everyone` and `mention_roles` were empty on the bot's messages, unless it was a reply. `allowedMentions` counts, and pinging @everyone, or a role that isn't mentionable, takes Mention Everyone. In a member's post, `mentions` no longer has a user named in code or one outside the server.
-- `discord.messages(channel)` is what everyone in the channel sees. A reply only one member can see is no longer in it: `runCommand` and `click` resolve with it, and `waitForMessage` finds it.
+- `discord.messages(channel)` is what everyone in the channel sees. A reply only one member can see is no longer in it: `waitForMessage` finds it, and `runCommand` or `click` resolves with it when it's the bot's reply.
 - Text loses the spaces around it.
-- An attachment has the name and type Discord gives it: spaces in the name become `_`, and a text file is `text/plain; charset=utf-8`.
+- An attachment has the name and type Discord gives it: spaces in the name become `_`, and a text file is `text/plain; charset=utf-8`. The type goes by the name's ending. Without one, or with one Discord gives no type, such as `.jsonl`, `contentType` is null.
 - A role the bot creates takes position 1 and the others keep theirs, where they used to move up by one. Of two roles on one position, the older ranks higher.
 - The bot's own role edits and moves are in the audit log.
-- Suppressing a message's embeds leaves its `editedTimestamp` alone.
+- Suppressing a message's embeds, or publishing it, leaves its `editedTimestamp` alone. `message.edit({})` fires no `messageUpdate`.
+- `embeds: null` or `components: null` in an edit leaves them as they are.
 - A forum post's `messageCount` leaves out its first message.
 - `interaction.attachmentSizeLimit` is 20 MiB, not 10.
 - `client.user.setAvatar()` with a broken picture takes the avatar away. It used to set it.
@@ -46,7 +53,11 @@ What a bot or a test reads can differ from before:
 ### Fixed
 
 - A forum post keeps the slowmode the bot gives it (`rateLimitPerUser`).
-- A member mentioned in an edit is added to a private thread, as one mentioned in a new message is.
+- A member mentioned in a private thread is added to it by an edit, another member's message or the bot's answer to a command or click, not only by a new message from the bot.
+- `click` and `runCommand` end when the bot closes what they were about. A click whose message the bot deletes, alone or with its channel, resolves with the message as it last was. It used to reject with "unknown message".
+- Answering an interaction whose message is gone is refused with Unknown Message (10008), and one whose channel is gone with Unknown Channel (10003). They used to be a 500, as was a `null` in a list of embeds, components or files.
+- `skipTime` waits for what the bot does when a collector ends. It could return before the bot's edit, so a test failed now and then.
+- `role.color` is the role's color. It stayed 0 for a role given `colors`, which the bot can also set as `color` over REST.
 
 ## 0.7.2
 

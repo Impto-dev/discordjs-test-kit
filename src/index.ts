@@ -1222,9 +1222,9 @@ class Discord {
   }
 
   /**
-   * Every message everyone in `channel` can see, oldest first. A reply only one member can see (an
-   * ephemeral one) isn't there: the action that got it resolves with it. To wait for a message, use
-   * `waitForMessage`, which finds those too.
+   * Every message everyone in `channel` can see, oldest first. One only a single member can see (an
+   * ephemeral one) isn't there: `waitForMessage` finds those too, and an action resolves with it when
+   * it's the bot's reply.
    * @example
    * ```ts
    * alice.post(generalChannel, { content: "!ping" });
