@@ -137,6 +137,11 @@ void alice.post(ticket, { content: "hi" });
 // @ts-expect-error
 discord.member(server, "dave", { roles: [discord.role(otherServer, "mod")] });
 
+// A role the bot made in another server, given by this server's member
+const color = await discord.waitForRole(otherServer, "Red");
+// @ts-expect-error
+alice.giveRole(alice, color);
+
 // A thread the bot started from a member's message is in that member's server
 const fromMessage = await discord.waitForThreadFrom(
   alice.post(challengesChannel, { content: "help" }),

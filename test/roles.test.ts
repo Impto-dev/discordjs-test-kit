@@ -283,6 +283,44 @@ it("moves a role up to just below the moderator's own, and no higher", async () 
   expect(pastTheBot).toThrow("Mod can't move helpers above bot");
 });
 
+it("finds a role the bot makes, for a moderator to move", async () => {
+  // Arrange
+  const { discord, server, guild, alice, owner, ranking } = await world();
+  const made = await guild.roles.create({ name: "Red" });
+  const member = await guild.members.fetch(alice.id);
+
+  // Act
+  const red = await discord.waitForRole(server, "Red");
+  owner.moveRole(red, { above: "bot" });
+  await discord.waitForIdle();
+
+  // Assert
+  expect(red.id).toBe(made.id);
+  expect(ranking().slice(-2)).toEqual(["bot", "Red"]);
+  await expect(member.roles.add(made)).rejects.toMatchObject({ code: 50013 });
+});
+
+it("names the server's roles when none matches", async () => {
+  // Arrange
+  const discord = await createDiscord();
+  const server = discord.guild("g");
+  discord.role(server, "vip");
+  const elsewhere = discord.guild("elsewhere");
+
+  // Act
+  const red = discord.waitForRole(server, "Red");
+  const any = discord.waitForRole(elsewhere, /./);
+
+  // Assert
+  const failed = await Promise.allSettled([red, any]);
+  expect(
+    failed.map((f) => f.status === "rejected" && f.reason.message),
+  ).toEqual([
+    'discordjs-test-kit: no role in g matched "Red" within 2s. Roles there: vip',
+    "discordjs-test-kit: no role in elsewhere matched /./ within 2s. It has no roles",
+  ]);
+});
+
 it("says what's wrong with a move that can't be made", async () => {
   // Arrange
   const discord = await createDiscord();

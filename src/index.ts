@@ -1101,24 +1101,61 @@ class Discord {
     name: string | RegExp,
   ): Promise<TextChannel<G>> {
     const record = this.g(guild);
-    const textChannels = () =>
-      record.channelIds
-        .map((id) => this.mock.state.requireChannel(id))
-        .filter((c) => c.type === ChannelType.GuildText);
-    const find = () =>
-      textChannels().findLast((c) =>
-        matches(c.name ?? "", name, { partial: true }),
-      );
+    return this.waitForNamed(name, `text channel in ${record.name}`, {
+      all: () =>
+        record.channelIds
+          .map((id) => this.mock.state.requireChannel(id))
+          .filter((c) => c.type === ChannelType.GuildText),
+      list: (names) =>
+        names.length
+          ? `Text channels there: ${names.map((n) => `#${n}`).join(", ")}`
+          : "It has no text channels",
+    });
+  }
+
+  /**
+   * Waits for a role in `guild` whose name contains `name` (or matches it when it's a RegExp), such
+   * as one the bot creates, so a moderator can give, edit or move it. Resolves with the newest match;
+   * rejects after 2 seconds, naming the server's roles.
+   * @example const red = await discord.waitForRole(server, "Red"); discord.owner(server).moveRole(red, { above: "bot" });
+   */
+  async waitForRole<G extends string>(
+    guild: Guild<G>,
+    name: string | RegExp,
+  ): Promise<Role<G>> {
+    const record = this.g(guild);
+    return this.waitForNamed(name, `role in ${record.name}`, {
+      all: () =>
+        [...record.roles.values()].filter((role) => role.id !== record.id),
+      list: (names) =>
+        names.length ? `Roles there: ${names.join(", ")}` : "It has no roles",
+    });
+  }
+
+  /** The newest of `all()` whose name matches, once there is one. The error ends with `list`. */
+  private async waitForNamed<H>(
+    name: string | RegExp,
+    what: string,
+    {
+      all,
+      list,
+    }: {
+      all: () => { id: string; name?: string | null }[];
+      list: (names: string[]) => string;
+    },
+  ): Promise<H> {
+    const named = () => all().map((one) => ({ ...one, name: one.name ?? "" }));
     const found = await this.mock
-      .waitFor(find, { timeoutMs: FIND_TIMEOUT_MS })
+      .waitFor(
+        () =>
+          named().findLast((one) => matches(one.name, name, { partial: true })),
+        { timeoutMs: FIND_TIMEOUT_MS },
+      )
       .catch(() => undefined);
-    if (!found) {
-      const names = textChannels().map((c) => `#${c.name}`);
-      throw new Error(
-        `discordjs-test-kit: no text channel in ${record.name} matched ${quote(name)} within ${FIND_TIMEOUT_MS / 1000}s. ${names.length ? `Text channels there: ${names.join(", ")}` : "It has no text channels"}`,
-      );
-    }
-    return handle(found.id, found.name ?? "");
+    if (found) return handle(found.id, found.name);
+    throw new Error(
+      `discordjs-test-kit: no ${what} matched ${quote(name)} within ${FIND_TIMEOUT_MS / 1000}s. ${list(named().map((one) => one.name))}`,
+    );
   }
 
   /**
