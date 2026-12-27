@@ -957,8 +957,12 @@ export class DiscordState extends EventEmitter<{
     if (!channel) throw new Error(`discordjs-test-kit: unknown channel ${id}`);
     return channel;
   }
+  /** The message with `id` in its channel, unless it was deleted. */
+  find({ channel_id, id }: { channel_id: string; id: string }) {
+    return this.messages.get(channel_id)?.find((m) => m.id === id);
+  }
   requireMessage(channelId: string, id: string): APIMessage {
-    const message = this.messages.get(channelId)?.find((m) => m.id === id);
+    const message = this.find({ channel_id: channelId, id });
     if (!message)
       throw new Error(
         `discordjs-test-kit: unknown message ${id} in ${channelId}`,

@@ -165,16 +165,14 @@ export class InteractionRun extends EventEmitter<{ change: [] }> {
   state: InteractionState = "pending";
   /** The callback type the bot answered with (4 = reply, 5 = defer, 7 = update, ...). */
   responseType?: InteractionResponseType;
-  /** The message @original points at: the reply, or the clicked message for component updates. */
-  originalMessageId?: string;
+  /** What @original points at: the reply, or the clicked message for component updates. */
+  originalMessage?: APIMessage;
   ephemeral = false;
   /** The modal the bot opened (callback type 9), while state is "modal". */
   modal?: APIModalInteractionResponseCallbackData;
   /** The choices the bot suggested (callback type 8) to an autocomplete interaction. */
   choices?: { name: string; value: string | number }[];
   readonly followups: APIMessage[] = [];
-  /** The bot deleted its reply (DELETE @original). */
-  replyDeleted = false;
   // Discord's deadline runs on its clock, which a starved bot process can't slow: wall time.
   readonly createdAt = wall.now();
 
@@ -187,15 +185,16 @@ export class InteractionRun extends EventEmitter<{ change: [] }> {
     readonly userId: string,
     readonly channelId: string,
     readonly guildId?: string,
-    readonly sourceMessageId?: string,
+    /** The message whose button, select or form this is. As it last was, once it's deleted. */
+    readonly source?: APIMessage,
   ) {
     super();
+    if (source) this.originalMessage = source;
   }
 
+  /** `originalMessage`, unless it's gone: deleted by any route, or with its channel. */
   get original(): APIMessage | undefined {
-    return this.mock.state.messages
-      .get(this.channelId)
-      ?.find((m) => m.id === this.originalMessageId);
+    return this.originalMessage && this.mock.state.find(this.originalMessage);
   }
 
   /** Resolves when `predicate` holds, re-checked after every callback/edit/followup. */
@@ -276,10 +275,11 @@ export class InteractionRun extends EventEmitter<{ change: [] }> {
         runnable.clearTimeout(timer);
         wall.clearTimeout(busy);
         this.off("change", check);
-        this.mock.activity.off("change", arm);
+        this.mock.activity.off("change", check);
       };
       this.on("change", check);
-      this.mock.activity.on("change", arm);
+      // Not every request that settles it is the interaction's: message.delete() can remove the reply.
+      this.mock.activity.on("change", check);
       check();
     });
   }
@@ -317,9 +317,8 @@ export class InteractionRun extends EventEmitter<{ change: [] }> {
         `discordjs-test-kit: the bot opened the form ${describeModal(this.modal)} instead of replying. Pass the values to fill it in`,
       );
     const visible = (r: this) =>
-      r.replyDeleted ||
+      !r.original ||
       (r.state === "replied" &&
-        !!r.original &&
         !((r.original.flags ?? 0) & MessageFlags.Loading));
     // After a defer, Discord keeps the interaction token for 15 minutes, so a fixed wait would fail
     // a bot that works on Discord (one adding ten reactions 500ms apart before it edits). The run
@@ -329,19 +328,20 @@ export class InteractionRun extends EventEmitter<{ change: [] }> {
     // bot goes quiet, and the member sees the message as it then stands.
     if (this.responseType === InteractionResponseType.DeferredMessageUpdate) {
       await this.waitWhileBotActive(visible, "settle");
-      return this.mock.state.requireMessage(
-        this.channelId,
-        this.sourceMessageId!,
-      );
+      return this.source!;
     }
+    // The bot changed the message, then may have deleted it: closing a menu.
+    if (this.responseType === InteractionResponseType.UpdateMessage)
+      return this.source!;
     if (this.state === "deferred" && timeoutMs === undefined)
       await this.waitWhileBotActive(visible);
     else await this.waitUntil(visible, timeoutMs);
-    if (this.replyDeleted)
+    // With the channel gone too (a ticket the bot closes), there's nowhere left to miss an answer.
+    if (!this.original && this.mock.state.channels.has(this.channelId))
       throw new Error(
         "discordjs-test-kit: the bot deleted its reply, so the user sees no answer",
       );
-    return this.original!;
+    return this.originalMessage!;
   }
 }
 
@@ -1816,9 +1816,6 @@ export class DiscordMock {
     });
     const resolved = resolvedData(this.state, guild, user.id, picked);
     run.modal = undefined;
-    const source = run.sourceMessageId
-      ? this.state.requireMessage(run.channelId, run.sourceMessageId)
-      : undefined;
     return this.dispatchInteraction(
       user,
       channel,
@@ -1841,7 +1838,7 @@ export class DiscordMock {
             }
           : {}),
       },
-      source,
+      run.source,
     );
   }
 
@@ -1894,9 +1891,8 @@ export class DiscordMock {
       user.id,
       channel.id,
       guild?.id,
-      message?.id,
+      message,
     );
-    if (message) run.originalMessageId = message.id;
     this.interactions.set(run.id, run);
     const botPerms = guild
       ? computePermissions(this.state, guild, this.state.bot.id, channel)
@@ -2998,7 +2994,7 @@ export class DiscordMock {
         type: run.type,
         userId: run.userId,
         guildId: run.guildId,
-        interactedMessageId: run.sourceMessageId,
+        interactedMessageId: run.source?.id,
         originalResponseMessageId: followsUp,
       },
     });
@@ -3019,6 +3015,8 @@ export class DiscordMock {
       return respond.json(updated);
     };
 
+    // An interaction whose message or channel the bot deleted meanwhile: 10008 or 10003, as the test
+    // guild answered the channel routes on 2026-12-26 (inferred for these).
     rest.route("POST", "/interactions/:id/:token/callback", (req) => {
       const run = this.interactions.get(req.params.id!);
       if (!run || run.token !== req.params.token)
@@ -3048,6 +3046,8 @@ export class DiscordMock {
       if (overLimit) return overLimit;
       switch (body.type) {
         case InteractionResponseType.ChannelMessageWithSource: {
+          if (!state.channels.has(run.channelId))
+            return respond.unknownChannel();
           const { answer, post } = newMessage(this, {
             ...writtenBy(run, req),
             body: data,
@@ -3055,13 +3055,15 @@ export class DiscordMock {
           if (answer) return answer;
           const message = post(responseTo(run));
           run.ephemeral = !!((message.flags ?? 0) & MessageFlags.Ephemeral);
-          run.originalMessageId = message.id;
+          run.originalMessage = message;
           run.state = "replied";
           break;
         }
         // Its `data` holds flags alone, "only EPHEMERAL" (interactions/receiving-and-responding
         // #interaction-response-object-interaction-callback-type).
         case InteractionResponseType.DeferredChannelMessageWithSource: {
+          if (!state.channels.has(run.channelId))
+            return respond.unknownChannel();
           const flags = (body.data?.flags ?? 0) & MessageFlags.Ephemeral;
           run.ephemeral = flags !== 0;
           const message = state.createMessage({
@@ -3070,7 +3072,7 @@ export class DiscordMock {
             flags: flags | MessageFlags.Loading,
             ...responseTo(run),
           });
-          run.originalMessageId = message.id;
+          run.originalMessage = message;
           run.state = "deferred";
           this.gateway.dispatchMessage("MESSAGE_CREATE", message);
           break;
@@ -3078,16 +3080,17 @@ export class DiscordMock {
         // docs.discord.food/interactions/receiving-and-responding: types 6 and 7 are for
         // MESSAGE_COMPONENT and MODAL_SUBMIT only. What Discord answers otherwise is unchecked: a Gap.
         case InteractionResponseType.DeferredMessageUpdate:
-          if (!run.sourceMessageId)
+          if (!run.source)
             return rest.gap(`callback type 6 on a ${run.type} interaction`);
           run.state = "deferred";
           break;
         case InteractionResponseType.UpdateMessage: {
-          if (!run.sourceMessageId)
+          if (!run.source)
             return rest.gap(`callback type 7 on a ${run.type} interaction`);
+          if (!run.original) return respond.unknownMessage();
           const { answer, apply } = messageEdit(this, {
             ...writtenBy(run, req),
-            message: state.requireMessage(run.channelId, run.sourceMessageId),
+            message: run.original,
             body: data,
           });
           if (answer) return answer;
@@ -3167,7 +3170,6 @@ export class DiscordMock {
         const original = run.original;
         if (!original) return respond.unknownMessage();
         this.deleteMessage(original);
-        run.replyDeleted = true;
         run.emit("change");
         return respond.noContent();
       },
@@ -3177,7 +3179,8 @@ export class DiscordMock {
     // answers for one is undocumented, so it's a Gap.
     const followupFor = (req: RestRequest) => {
       const run = runFor(req);
-      const message = run?.followups.find((m) => m.id === req.params.messageId);
+      const sent = run?.followups.find((m) => m.id === req.params.messageId);
+      const message = sent && state.find(sent);
       if (!run || !message) return { refused: respond.unknownMessage() };
       if ((message.flags ?? 0) & MessageFlags.Ephemeral)
         return { refused: rest.gap(`${req.method} an ephemeral followup`) };
@@ -3234,12 +3237,13 @@ export class DiscordMock {
         original
       )
         return editOriginal(run, original, req);
+      if (!state.channels.has(run.channelId)) return respond.unknownChannel();
       const { answer, post } = newMessage(this, {
         ...writtenBy(run, req),
         body: req.body,
       });
       if (answer) return answer;
-      const message = post(responseTo(run, run.originalMessageId));
+      const message = post(responseTo(run, run.originalMessage?.id));
       run.followups.push(message);
       run.emit("change");
       return respond.json(message);
