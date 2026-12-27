@@ -12,7 +12,9 @@ option name has a typo, the intent is missing, the bot lacks a permission.
 
 **The decision.** The Mock refuses what Discord refuses, by default:
 
-- A request with no Route is a Gap and fails the test.
+- A request with no Route is a Gap and fails the test. So is one with a field its
+  Route doesn't model: dropping the field would answer 200 for something the bot
+  never got.
 - An Actor can only run a slash command the bot registered, with options that
   match the registered schema.
 - Permissions are computed from roles and overwrites. The guild owner is a

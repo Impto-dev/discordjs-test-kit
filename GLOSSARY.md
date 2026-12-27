@@ -42,9 +42,10 @@ Rule raises fidelity; an Override lowers it on purpose for one test.
 _Avoid_: accuracy, realism
 
 **Gap**:
-A request from the bot that no route handles. The Mock answers 404 and records
-it; `assertNoUnhandledRequests()` fails the test. A Gap means the Mock can't
-vouch for that code path.
+A request from the bot that no route handles, or that carries a field its route
+doesn't model. The Mock answers 404 and records it;
+`assertNoUnhandledRequests()` fails the test. A Gap means the Mock can't vouch
+for that code path.
 _Avoid_: unhandled route (in prose), missing mock
 
 ### World building
