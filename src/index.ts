@@ -1006,18 +1006,20 @@ class Discord {
 
   /**
    * Time passes for the bot's collectors: every collector whose `time` or `idle` runs out within
-   * `ms` ends now, as it would then. Waits for the bot to go quiet before and after, like a click
-   * does. The bot's own `setTimeout` calls don't fire.
+   * `ms` ends now, as it would then. Waits for the bot to go quiet before and after, for
+   * 100ms or `quietTimeMs`, whichever is longer. The bot's own `setTimeout` calls don't fire.
    * @example await discord.skipTime(60_000); expect(menu.content).toBe("Timed out.");
    */
   async skipTime(ms: number): Promise<void> {
-    // The bot may still be setting its timers after its reply, as a collector starts after it.
-    await this.mock.waitForIdle({ quietMs: this.quietTimeMs });
+    // The bot may still be setting its timers after its reply, as a collector starts after it. One
+    // that starts later is never ended.
+    const quietMs = Math.max(this.quietTimeMs, 100);
+    await this.mock.waitForIdle({ quietMs });
     this.markAction();
-    skip(ms);
-    // The quiet spell counts from here, as from a Dispatch: the bot answers the timeouts next.
+    if (!skip(ms)) return;
+    // The bot has yet to send what it answers a timeout with, so the quiet spell counts from here.
     this.mock.activity.emit("change");
-    await this.mock.waitForIdle({ quietMs: this.quietTimeMs });
+    await this.mock.waitForIdle({ quietMs });
   }
 
   /** Discord archives `thread` for inactivity: it moves from the active list to the archived one. */

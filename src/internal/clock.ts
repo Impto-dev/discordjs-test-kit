@@ -98,13 +98,17 @@ export function hookCollectors(client: object): void {
   }
 }
 
-/** Moves the bot's clock `ms` forward and ends, in order, every collector whose time came due. */
-export function skip(ms: number): void {
+/**
+ * Moves the bot's clock `ms` forward and ends, in order, every collector whose time came due. Returns
+ * whether there was one.
+ */
+export function skip(ms: number): boolean {
   if (!clock.hooked)
     throw new Error(
       "discordjs-test-kit: skipTime found no discord.js collectors to time out: start a bot first, with `await discord.start(client)`",
     );
   clock.skipped += ms;
+  let ended = false;
   // Ending one collector can start another (a bot's `end` handler), so look again after each.
   for (;;) {
     let next: { collector: Collector; reason: string; due: number } | undefined;
@@ -119,7 +123,8 @@ export function skip(ms: number): void {
           next = { collector, reason, due };
       }
     }
-    if (!next) return;
+    if (!next) return ended;
+    ended = true;
     next.collector.stop(next.reason);
   }
 }

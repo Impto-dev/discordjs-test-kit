@@ -56,7 +56,7 @@ What a bot or a test reads can differ from before:
 - A member mentioned in a private thread is added to it by an edit, another member's message or the bot's answer to a command or click, not only by a new message from the bot.
 - `click` and `runCommand` end when the bot closes what they were about. A click whose message the bot deletes, alone or with its channel, resolves with the message as it last was. It used to reject with "unknown message".
 - Answering an interaction whose message is gone is refused with Unknown Message (10008), and one whose channel is gone with Unknown Channel (10003). They used to be a 500, as was a `null` in a list of embeds, components or files.
-- `skipTime` waits for what the bot does when a collector ends. It could return before the bot's edit, so a test failed now and then.
+- `skipTime` waits for what the bot does when a collector ends. It could return before the bot's edit, so a test failed now and then. It waits at least 100ms on each side now, whatever `quietTimeMs` is.
 - `role.color` is the role's color. It stayed 0 for a role given `colors`, which the bot can also set as `color` over REST.
 
 ## 0.7.2

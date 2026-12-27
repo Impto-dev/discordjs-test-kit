@@ -106,3 +106,19 @@ it("ends a collector left idle, before its time runs out", async () => {
   // Assert
   expect(menu.content).toBe("Timed out");
 });
+
+it("waits for the bot's edit when the kit is told not to wait before clicks", async () => {
+  // Arrange
+  const discord = await createDiscord({ quietTimeMs: 0 });
+  const server = discord.guild("SIN");
+  const general = discord.textChannel(server, "general");
+  const alice = discord.member(server, "Alice");
+  await discord.start(createBot(discord.clientOptions), { commands });
+  const menu = await alice.runCommand(general, "pick");
+
+  // Act
+  await discord.skipTime(60_000);
+
+  // Assert
+  expect(menu.content).toBe("Timed out");
+});
