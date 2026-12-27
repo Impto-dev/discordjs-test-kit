@@ -349,9 +349,9 @@ export function registerThreadRoutes(
   // Discord's response carries the bot's thread member as `member` (contract run 8).
   // Start Thread in Forum or Media Channel: "The current user must have the SEND_MESSAGES
   // permission (CREATE_PUBLIC_THREADS is ignored)"; a PUBLIC_THREAD whose first message is
-  // `message`, answered with the thread and that message nested. REQUIRE_TAG wants a tag: 40067
-  // (pairing inferred). Fires THREAD_CREATE and the message's MESSAGE_CREATE. 201 like the other
-  // thread starts, as the test guild answered on 2026-12-26.
+  // `message`, answered with the thread and that message nested. Fires THREAD_CREATE and the
+  // message's MESSAGE_CREATE. The 201, and the 40067 where the forum requires a tag, are what the
+  // test guild answered on 2026-12-26.
   function startForumPost(req: RestRequest, forum: APIChannel) {
     const denied = refuse(forum, Permission.SendMessages);
     if (denied) return denied;
