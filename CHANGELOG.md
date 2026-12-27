@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
 
 The kit keeps what a bot puts on a message. It used to drop files, stickers, pings, nonces, text to speech and forwards, and answer as if they had been sent. Most of what it answers now was checked against a real Discord server.
 
