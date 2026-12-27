@@ -24,6 +24,7 @@ import {
   quote,
   readable,
   shown,
+  type BotMessage,
   type DiscordMock,
   type FileUpload,
   type InteractionRun,
@@ -49,7 +50,7 @@ import { acceptRules, requireAcceptedRules } from "./internal/screening.js";
 export { respond } from "./internal/rest.js";
 export type { RestResponse } from "./internal/rest.js";
 export { Permission };
-export type { FileUpload, UserMessage } from "./internal/mock.js";
+export type { BotMessage, FileUpload, UserMessage } from "./internal/mock.js";
 
 declare const kind: unique symbol;
 declare const inGuild: unique symbol;
@@ -545,6 +546,31 @@ export interface Member<G extends string = string> extends Handle<"member", G> {
   deleteExpression(expression: Emoji<G> | Sticker<G>): void;
 }
 
+/** Another bot in the server, made with `discord.member(…, { bot: true })`. */
+export interface BotMember<G extends string = string> extends Member<G> {
+  /**
+   * Posts in `channel` as any member does, or with embeds, which only a bot can send.
+   * @example
+   * ```ts
+   * const statusBot = discord.member(server, "Status", { bot: true });
+   * statusBot.post(alertsChannel, { embeds: [{ title: "API down" }] });
+   * ```
+   */
+  post(channel: TextChannel<G> | Thread<G>, message: BotMessage): Message<G>;
+}
+
+/** How `discord.member` makes someone join. */
+interface Joining<G extends string> {
+  nickname?: string | undefined;
+  permissions?: bigint | undefined;
+  roles?: Role<NoInfer<G>>[] | undefined;
+  invite?: string | undefined;
+  inactiveDays?: number | undefined;
+  acceptedRules?: boolean | undefined;
+  bot?: boolean | undefined;
+  addedBy?: Member<NoInfer<G>> | undefined;
+}
+
 const FIND_TIMEOUT_MS = 2000;
 
 /**
@@ -679,6 +705,16 @@ class Discord {
   }
 
   /**
+   * Another bot in `guild`. Its posts carry `author.bot` and can have embeds. The audit log shows it
+   * added by `addedBy`, the server's owner unless you say. It takes the other options a member does.
+   * @example const statusBot = discord.member(server, "Status", { bot: true });
+   */
+  member<G extends string>(
+    guild: Guild<G>,
+    name: string,
+    options: Joining<G> & { bot: true },
+  ): BotMember<G>;
+  /**
    * A new user who has joined `guild`. `nickname` is their server nickname. `permissions` gives them
    * a role holding those permissions, for a moderator or admin who isn't the owner. `roles` gives
    * them roles made with `discord.role`, for a bot that checks roles by name. `invite` is the
@@ -686,8 +722,7 @@ class Discord {
    * `inactiveDays` is how long since Discord last saw them, for prune; everyone else was seen now.
    * `acceptedRules: false` is for a server that makes new members accept its rules first: the bot
    * sees them join with `pending` true, and they can't do anything there until `acceptRules()`.
-   * `bot: true` makes another bot, whose posts carry `author.bot`; the audit log shows it added by
-   * `addedBy`, the server's owner unless you say.
+   * `bot: true` makes another bot.
    * @example const alice = discord.member(server, "Alice");
    * @example const mod = discord.member(server, "Mod", { permissions: Permission.ModerateMembers });
    * @example const carol = discord.member(server, "Carol", { invite: alice.createInvite(general) });
@@ -696,16 +731,12 @@ class Discord {
   member<G extends string>(
     guild: Guild<G>,
     name: string,
-    options: {
-      nickname?: string | undefined;
-      permissions?: bigint | undefined;
-      roles?: Role<NoInfer<G>>[] | undefined;
-      invite?: string | undefined;
-      inactiveDays?: number | undefined;
-      acceptedRules?: boolean | undefined;
-      bot?: boolean | undefined;
-      addedBy?: Member<NoInfer<G>> | undefined;
-    } = {},
+    options?: Joining<G>,
+  ): Member<G>;
+  member<G extends string>(
+    guild: Guild<G>,
+    name: string,
+    options: Joining<G> = {},
   ): Member<G> {
     const user = this.mock.createUser(name, { bot: options.bot });
     const record = this.g(guild);
@@ -1437,7 +1468,7 @@ class MemberActor {
     return this.mock.as(this.user()).submitForm(run, form).reply();
   }
 
-  post(channel: TextChannel | Thread, message: UserMessage): APIMessage {
+  post(channel: TextChannel | Thread, message: BotMessage): APIMessage {
     return this.actor().sendMessage(
       this.mock.state.requireChannel(channel.id),
       message,

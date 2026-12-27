@@ -22,6 +22,7 @@ import {
   type APIAutoPopulatedSelectMenuComponent,
   type APIButtonComponent,
   type APIComponentInLabel,
+  type APIEmbed,
   type APIGuildMember,
   type APIMessage,
   type APIMessageComponent,
@@ -101,7 +102,6 @@ export { Permission } from "./payloads.js";
 // calls vi.useFakeTimers() to move the bot's clock.
 const realSetImmediate = globalThis.setImmediate;
 
-/** What a user posts: text, files, and the message it replies to. */
 /** A file a member uploads: in a post, or as a command's attachment option. */
 export interface FileUpload {
   name: string;
@@ -118,10 +118,17 @@ export function permissionNames(bits: bigint) {
   return names.length ? names.join(", ") : String(bits);
 }
 
+/** What a member posts: text, files, and the message it replies to. */
 export interface UserMessage {
   content?: string | undefined;
   files?: FileUpload[] | undefined;
   replyTo?: APIMessage | undefined;
+}
+
+/** What another bot posts: what a member can, and embeds. */
+export interface BotMessage extends UserMessage {
+  /** Plain objects or discord.js builders. */
+  embeds?: readonly (APIEmbed | { toJSON(): APIEmbed })[] | undefined;
 }
 
 export interface DiscordMockOptions {
@@ -1001,7 +1008,7 @@ export class DiscordMock {
 
   as(user: APIUser) {
     return {
-      sendMessage: (channel: APIChannel, message: string | UserMessage) =>
+      sendMessage: (channel: APIChannel, message: string | BotMessage) =>
         this.userSendsMessage(
           user,
           channel,
@@ -1143,10 +1150,24 @@ export class DiscordMock {
   private userSendsMessage(
     user: APIUser,
     channel: APIChannel,
-    input: UserMessage,
+    input: BotMessage,
     id?: string,
   ): APIMessage {
     this.requireMembership(user, channel);
+    // Types stop these. In JavaScript, a field left out in silence would fail the test for another reason.
+    const takes = [
+      "content",
+      "files",
+      "replyTo",
+      ...(user.bot ? ["embeds"] : []),
+    ];
+    const other = Object.entries(input).find(
+      ([field, value]) => value !== undefined && !takes.includes(field),
+    )?.[0];
+    if (other)
+      throw new Error(
+        `discordjs-test-kit: ${user.username} can't post ${other}: ${other === "embeds" ? "only a bot can, such as one made with bot: true" : `a post takes ${takes.join(", ")}`}`,
+      );
     const content = (input.content ?? "").trim();
     let message: APIMessage | undefined;
     const post = () => {
@@ -1155,6 +1176,7 @@ export class DiscordMock {
         authorId: user.id,
         content,
         files: input.files?.map((file) => messageFile(file)),
+        embeds: JSON.parse(JSON.stringify(input.embeds ?? [])) as APIEmbed[],
         replyTo: input.replyTo?.id,
         id,
         pings: pingsOf(this.state, {
@@ -1248,13 +1270,17 @@ export class DiscordMock {
   private userPostsInForum(
     user: APIUser,
     forum: APIChannel,
-    post: UserMessage & { title: string; tags?: string[] },
+    {
+      title,
+      tags = [],
+      ...post
+    }: UserMessage & { title: string; tags?: string[] },
   ) {
     if (forum.type !== ChannelType.GuildForum)
       throw new Error(`discordjs-test-kit: ${forum.id} isn't a forum`);
     this.requireMembership(user, forum);
     const available = forum.available_tags ?? [];
-    const appliedTags = (post.tags ?? []).map((name) => {
+    const appliedTags = tags.map((name) => {
       const tag = available.find((t) => t.name === name);
       if (!tag)
         throw new Error(
@@ -1264,7 +1290,7 @@ export class DiscordMock {
     });
     const thread = this.state.createThread({
       parentId: forum.id,
-      name: post.title,
+      name: title,
       ownerId: user.id,
       appliedTags,
     });

@@ -3,6 +3,7 @@
 import {
   ApplicationCommandOptionType,
   Client,
+  EmbedBuilder,
   GatewayIntentBits,
   SlashCommandBuilder,
   type ApplicationCommandData,
@@ -38,6 +39,16 @@ void alice.runCommand(challengesChannel, "challenge", { opponent: carol });
 // A category from another server
 // @ts-expect-error
 discord.textChannel(otherServer, "late", ladderCategory);
+// A member posting an embed, which takes a bot
+// @ts-expect-error
+alice.post(challengesChannel, { embeds: [{ title: "x" }] });
+const otherBot = discord.member(server, "Carl-bot", { bot: true });
+otherBot.post(challengesChannel, { embeds: [{ title: "x" }] });
+otherBot.post(challengesChannel, {
+  embeds: [new EmbedBuilder().setTitle("x")],
+});
+// Another bot is still a member
+discord.member(server, "erin", { addedBy: otherBot });
 // Posting in another server's channel
 // @ts-expect-error
 alice.post(otherChannel, { content: "hi" });
@@ -83,6 +94,25 @@ const post = alice.postInForum(discord.forum(server, "listings"), {
 });
 // @ts-expect-error
 discord.deny(post.thread, "bot", Permission.SendMessages);
+
+// Giving another server's role, or to another server's member
+const vip = discord.role(server, "vip");
+const otherRole = discord.role(otherServer, "vip");
+// @ts-expect-error
+alice.giveRole(alice, otherRole);
+// @ts-expect-error
+alice.giveRole(carol, vip);
+// Moving a role above one in another server
+// @ts-expect-error
+alice.moveRole(vip, { above: otherRole });
+// Moving a role to two places, or to none
+// @ts-expect-error
+alice.moveRole(vip, { above: "bot", below: "bot" });
+// @ts-expect-error
+alice.moveRole(vip, {});
+// Editing what a role doesn't have here
+// @ts-expect-error
+alice.editRole(vip, { position: 3 });
 
 // Not caught, by design: command names, whose literal type discord.js's builders erase.
 void alice.runCommand(challengesChannel, "jion");

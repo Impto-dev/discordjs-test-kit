@@ -7,6 +7,7 @@ import { once } from "node:events";
 import {
   ActionRowBuilder,
   Client,
+  EmbedBuilder,
   Events,
   GatewayIntentBits,
   ModalBuilder,
@@ -15,6 +16,7 @@ import {
   SlashCommandBuilder,
   TextInputBuilder,
   TextInputStyle,
+  type Message,
 } from "discord.js";
 import { expect, it } from "vitest";
 import { createDiscord, Permission } from "../src/index.js";
@@ -51,6 +53,57 @@ it("makes a member that is another bot", async () => {
 
   expect((await seen)[0].author.bot).toBe(true);
   expect(discord.messages(general)).toHaveLength(1);
+});
+
+it("shows the bot the embeds another bot posts", async () => {
+  // Arrange
+  const discord = await createDiscord();
+  const server = discord.guild("SIN");
+  const general = discord.textChannel(server, "general");
+  const otherBot = discord.member(server, "Carl-bot", { bot: true });
+  const { client } = createBot(discord.clientOptions);
+  await discord.start(client);
+  const seen = once(client, Events.MessageCreate);
+
+  // Act
+  const posted = otherBot.post(general, {
+    embeds: [new EmbedBuilder().setTitle("Muted"), { description: "Bob" }],
+  });
+
+  // Assert
+  const [message] = (await seen) as [Message];
+  expect(message.embeds.map((e) => [e.title, e.description])).toEqual([
+    ["Muted", null],
+    [null, "Bob"],
+  ]);
+  expect(posted.embeds.map((embed) => embed.title)).toEqual([
+    "Muted",
+    undefined,
+  ]);
+});
+
+it("refuses what a member can't post, by name", async () => {
+  // Arrange
+  const discord = await createDiscord();
+  const server = discord.guild("SIN");
+  const general = discord.textChannel(server, "general");
+  const alice = discord.member(server, "Alice");
+  const otherBot = discord.member(server, "Carl-bot", { bot: true });
+
+  // Act
+  // As a JavaScript test could: the types stop both.
+  const embed = () =>
+    alice.post(general, { embeds: [{ title: "x" }] } as never);
+  const poll = () => otherBot.post(general, { poll: {} } as never);
+
+  // Assert
+  expect(embed).toThrow(
+    "Alice can't post embeds: only a bot can, such as one made with bot: true",
+  );
+  expect(poll).toThrow(
+    "Carl-bot can't post poll: a post takes content, files, replyTo, embeds",
+  );
+  expect(discord.messages(general)).toEqual([]);
 });
 
 it("denies the bot a permission in one channel, and allows it back", async () => {
