@@ -36,6 +36,8 @@ npm install --save-dev discordjs-test-kit
 
 Needs `discord.js` 14.26.4 or later, `vitest` 4.1.2+ or 5, and Node 22, 24 or 26.
 
+Vitest 5 needs Node 22.12 or later. On an older Node 22, use Vitest 4.1 with Vite 6: `npm install --save-dev vitest@4.1 vite@6`.
+
 ## Start with an agent
 
 The package ships a skill for coding agents. Paste this into Claude Code, or any coding agent, at the root of your bot's repo:
