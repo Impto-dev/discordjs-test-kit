@@ -599,6 +599,18 @@ it("sets the bot's own nickname with Change Nickname", async () => {
   expect(record.members.get(client.user!.id)?.nick).toBe("Ladder Bot");
 });
 
+it("reports a field of the bot's own server profile it doesn't know", async () => {
+  // Arrange
+  const { guild } = await start(0n);
+
+  // Act
+  const edited = guild.members.editMe({ bio: "Runs the ladder" });
+
+  // Assert
+  await expect(edited).rejects.toThrow("no handler for PATCH member bio");
+  mock.rest.unhandled.length = 0;
+});
+
 it("tells the bot about its own nickname change without the Guild Members intent", async () => {
   // Arrange
   const record = mock.createGuild("g");

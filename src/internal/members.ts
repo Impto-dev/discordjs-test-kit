@@ -157,7 +157,9 @@ export function registerMemberRoutes(
       const member = guild.members.get(userId);
       if (!member) return unknownMember();
       const body = (req.body ?? {}) as Record<string, unknown>;
-      if ("flags" in body) return rest.gap("PATCH member flags");
+      // By name, because discord.js's timeouts carry a `communicationDisabledUntil` Discord ignores.
+      const other = ["flags", "avatar", "banner", "bio"].find((k) => k in body);
+      if (other) return rest.gap(`PATCH member ${other}`);
       const self = userId === bot;
 
       if ("nick" in body) {
