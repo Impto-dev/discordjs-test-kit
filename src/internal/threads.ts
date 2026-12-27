@@ -452,9 +452,12 @@ export function announceMembers(
   );
 }
 
-// Discord's docs don't say it, but the Discord app adds a member to a private thread when a message
-// there mentions them (inferred from the app, not checked). Without it, a bot that opens a private
-// thread and greets the user by mention would fail a test it passes on Discord.
+/**
+ * Discord's docs don't say it, but a message in a private thread adds the members it mentions, and so
+ * does an edit. The test guild did both on 2026-12-26, and added nobody for a mention
+ * `allowed_mentions` silenced. Without it, a bot that opens a private thread and greets the user by
+ * mention would fail a test it passes on Discord.
+ */
 export function addMentionedToPrivateThread(
   mock: DiscordMock,
   thread: APIChannel,

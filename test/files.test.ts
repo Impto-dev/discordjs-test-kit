@@ -115,6 +115,18 @@ it("refuses a file without Attach Files, in a channel and in a forum post", asyn
   await expect(posted).rejects.toMatchObject({ code: 50013, status: 403 });
 });
 
+it("refuses to add a file in an edit without Attach Files", async () => {
+  // Arrange
+  const { channel } = await world(0n);
+  const sent = await channel.send("Scores");
+
+  // Act
+  const edited = sent.edit({ files: [file("a.txt")] });
+
+  // Assert
+  await expect(edited).rejects.toMatchObject({ code: 50013, status: 403 });
+});
+
 it.each<[string, object, object]>([
   [
     "more than 10 files",

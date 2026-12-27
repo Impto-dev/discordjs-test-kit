@@ -342,7 +342,7 @@ export function messageEdit(
       body.poll,
     ].some((value) => value !== undefined);
   // "Other users can only edit `flags` and only if they have the `MANAGE_MESSAGES` permission"
-  // (resources/message#edit-message). 50013 without it is inferred.
+  // (resources/message#edit-message).
   if (route === "channel" && message.author.id !== state.bot.id) {
     if (rewrites || body.flags == null)
       return {
@@ -382,6 +382,10 @@ export function messageEdit(
   const v2 = (flags & IsComponentsV2) !== 0;
 
   if (uploads.some(tooLarge)) return { answer: requestTooLarge() };
+  if (route === "channel" && uploads.length) {
+    const denied = mock.checkBotPerms(channel, Permission.AttachFiles);
+    if (denied) return { answer: denied };
+  }
   // Files stay unless the edit says otherwise. With `attachments`, the ones it lists stay and the
   // uploads join them; without it, uploads take the place of what was there.
   const parts = state.parts.get(message.id)!;

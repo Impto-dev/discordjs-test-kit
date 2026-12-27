@@ -2679,7 +2679,14 @@ export class DiscordMock {
           body: req.body,
           files: req.files,
         });
-        return answer ?? respond.json(apply());
+        if (answer) return answer;
+        const edited = apply();
+        addMentionedToPrivateThread(
+          this,
+          state.requireChannel(edited.channel_id),
+          edited.mentions,
+        );
+        return respond.json(edited);
       }),
     );
 

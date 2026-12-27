@@ -223,6 +223,31 @@ it("adds a member the bot mentions in its private thread, so they can answer the
   expect(mock.as(alice).sendMessage(record, "hi").content).toBe("hi");
 });
 
+it("adds a member a private thread's message mentions once edited, but not one it doesn't ping", async () => {
+  // Arrange
+  const { channel, alice } = await startInText(
+    SEND | Permission.CreatePrivateThreads | Permission.SendMessagesInThreads,
+  );
+  const ticket = await channel.threads.create({
+    name: "ticket",
+    type: ChannelType.PrivateThread,
+  });
+  const members = async () =>
+    (await ticket.members.fetch()).map((member) => member.id);
+
+  // Act
+  const sent = await ticket.send({
+    content: `Opened by <@${alice.id}>`,
+    allowedMentions: { parse: [] },
+  });
+  const afterSilenced = await members();
+  await sent.edit(`<@${alice.id}>, a moderator will be with you`);
+
+  // Assert
+  expect(afterSilenced).toEqual([client.user!.id]);
+  expect(await members()).toEqual([client.user!.id, alice.id]);
+});
+
 it("refuses a thread name over 100 characters, which discord.js sends as is", async () => {
   const { general, channel, alice } = await startInText(
     SEND | Permission.CreatePublicThreads,
