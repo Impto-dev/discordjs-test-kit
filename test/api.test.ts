@@ -162,7 +162,7 @@ it("registers commands given as a discord.js builder or as discord.js's own comm
   await discord.start(client, { commands: [ping, ban] });
 
   // Assert
-  expect((await alice.runCommand(general, "ping")).content).toBe("ping ");
+  expect((await alice.runCommand(general, "ping")).content).toBe("ping");
   expect((await alice.runCommand(general, "ban", { who: alice })).content).toBe(
     "ban alice",
   );

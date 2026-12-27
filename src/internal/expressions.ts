@@ -12,6 +12,7 @@ import type { DiscordMock } from "./mock.js";
 import { computePermissions, Permission } from "./payloads.js";
 import { respond, type RestHandler, type RestRequest } from "./rest.js";
 import { snowflake } from "./snowflake.js";
+import { STANDARD_STICKERS } from "./standard-stickers.js";
 import type { GuildRecord } from "./state.js";
 
 // Custom emojis and guild stickers ("expressions"). Sources: discord-api-docs resources/emoji
@@ -335,8 +336,8 @@ export function registerExpressionRoutes(
 
   // Get Sticker (docs.discord.food/resources/sticker): any sticker by id, for client.fetchSticker()
   // and sticker.fetch(). `user` is documented only for List and Get Guild Sticker, so it's left out.
-  // Standard stickers aren't modelled, so an id that's no guild's sticker answers 10060. A sticker
-  // from a guild the bot isn't in is a Gap: the page doesn't say whether Discord serves it.
+  // A standard sticker is a Gap: the kit knows its name and format, not its pack, description or tags.
+  // So is a sticker from a guild the bot isn't in: the page doesn't say whether Discord serves it.
   rest.route(
     "GET",
     "/stickers/:stickerId",
@@ -348,7 +349,9 @@ export function registerExpressionRoutes(
           return rest.gap("a sticker from a guild the bot isn't in");
         return respond.json(shown(sticker, false));
       }
-      return unknownSticker();
+      return STANDARD_STICKERS.has(req.params.stickerId!)
+        ? rest.gap("a standard sticker")
+        : unknownSticker();
     }),
   );
 
@@ -468,10 +471,12 @@ export function registerExpressionRoutes(
       const file = req.files[0];
       if (!file || stickerFieldsBad(body, true))
         return respond.invalidFormBody();
-      if (file.type === "application/json") return rest.gap("a Lottie sticker");
-      const formatType = STICKER_FORMATS[file.type];
+      if (file.contentType === "application/json")
+        return rest.gap("a Lottie sticker");
+      const formatType = STICKER_FORMATS[file.contentType];
       if (formatType === undefined) return respond.invalidFormBody();
-      if (file.size > 500 * 1024) return rest.gap("a sticker over 500 KiB");
+      if (file.data.byteLength > 500 * 1024)
+        return rest.gap("a sticker over 500 KiB");
       if (full(guild, "sticker", false))
         return respond.error(
           400,

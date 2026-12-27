@@ -4,6 +4,7 @@ import {
   PermissionFlagsBits,
   type APIChannel,
   type APIGuildMember,
+  type APIMessage,
 } from "discord-api-types/v10";
 import type { DiscordState, GuildRecord } from "./state.js";
 
@@ -183,4 +184,25 @@ export function interactionMember(
  */
 export function soundboardSoundsOf(guild: GuildRecord) {
   return [...guild.soundboardSounds.values()].map(({ user: _, ...s }) => s);
+}
+
+/**
+ * `message` as a bot without the Message Content intent gets it: the "fields that expose message
+ * content" empty (events/gateway#message-content-intent), in a forward's copy too, with the people it
+ * mentions (seen on the test guild).
+ */
+export function withoutContent(message: APIMessage): APIMessage {
+  const empty = { content: "", embeds: [], attachments: [], components: [] };
+  return {
+    ...message,
+    ...empty,
+    poll: undefined,
+    ...(message.message_snapshots
+      ? {
+          message_snapshots: message.message_snapshots.map((s) => ({
+            message: { ...s.message, ...empty, mentions: [] },
+          })),
+        }
+      : {}),
+  };
 }

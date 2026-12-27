@@ -12,7 +12,11 @@ import {
   type GatewayVoiceStateUpdateData,
 } from "discord-api-types/v10";
 import { WebSocketServer, type WebSocket } from "ws";
-import { guildCreatePayload, soundboardSoundsOf } from "./payloads.js";
+import {
+  guildCreatePayload,
+  soundboardSoundsOf,
+  withoutContent,
+} from "./payloads.js";
 import type { DiscordState, GuildRecord } from "./state.js";
 
 const PRIVILEGED =
@@ -378,7 +382,12 @@ export class Gateway {
    * content, embeds, attachments, components and poll arrive empty unless the bot wrote the
    * message, is mentioned, or it's a DM. Extra fields per gateway-events#message-object-extra-fields.
    */
-  dispatchMessage(t: "MESSAGE_CREATE" | "MESSAGE_UPDATE", message: APIMessage) {
+  dispatchMessage(
+    t: "MESSAGE_CREATE" | "MESSAGE_UPDATE",
+    message: APIMessage,
+    /** Only the MESSAGE_CREATE of the message it was sent with carries a nonce. */
+    { nonce }: { nonce?: string | number } = {},
+  ) {
     // An ephemeral message lives only in the invoking user's client, so no bot's Gateway session
     // hears it, whichever route created or edited it. Inferred, not checked against Discord.
     if ((message.flags ?? 0) & MessageFlags.Ephemeral) return;
@@ -401,7 +410,8 @@ export class Gateway {
         : undefined;
       const guild = guildId ? this.state.guilds.get(guildId) : undefined;
       const d = {
-        ...message,
+        ...(exempt ? message : withoutContent(message)),
+        ...(nonce === undefined ? {} : { nonce }),
         ...(guildId ? { guild_id: guildId } : {}),
         channel_type: channel.type,
         ...(member ? { member: { ...member, user: undefined } } : {}),
@@ -410,15 +420,6 @@ export class Gateway {
           const m = guild?.members.get(u.id);
           return m ? { ...u, member: { ...m, user: undefined } } : u;
         }),
-        ...(exempt
-          ? {}
-          : {
-              content: "",
-              embeds: [],
-              attachments: [],
-              components: [],
-              poll: undefined,
-            }),
       };
       this.send(session, t, d);
     }

@@ -1,18 +1,20 @@
-import { ComponentType, MessageFlags } from "discord-api-types/v10";
+import { ComponentType } from "discord-api-types/v10";
 import type { RestResponse } from "./rest.js";
 
-// Discord's length and count limits on a message body: create, edit, interaction callback, followup.
-// Limits: discord-api-docs resources/message (Create Message params, "Embed Limits": inclusive,
-// whitespace trimmed, 6000 combined) and components/reference (5 rows, 5 buttons or one select per
-// row, custom_id 1-100, button label 80, select options 25). docs.discord.food/resources/message gives
-// the same maxima. Discord answers 400 + 50035; the per-field `errors` codes and messages aren't
+// Discord's length and count limits, and the form error it answers past them.
+// A message body's: discord-api-docs resources/message (Create Message params, "Embed Limits":
+// inclusive, whitespace trimmed, 6000 combined) and components/reference (5 rows, 5 buttons or one
+// select per row, custom_id 1-100, button label 80, select options 25). docs.discord.food/resources/message
+// gives the same maxima. Discord answers 400 + 50035; the per-field `errors` codes and messages aren't
 // documented, so the ones below are inferred, not checked.
 
-type Problem = { path: (string | number)[]; message: string };
-
-export function messageLimitError(body: unknown): RestResponse | undefined {
-  return limitError(messageProblems(body as MessageBody | undefined));
-}
+/** What's wrong with one field of a request. */
+export type Problem = {
+  path: (string | number)[];
+  message: string;
+  /** Discord's name for it. Left out, it's the one for a value that's too long. */
+  code?: string;
+};
 
 // interactions/receiving-and-responding#interaction-response-object-modal: title max 45 characters,
 // custom_id 1-100, "Between 1 and 5 (inclusive) components". discord.js's ModalBuilder doesn't check
@@ -39,7 +41,7 @@ export function modalLimitError(body: unknown): RestResponse | undefined {
       path: ["components"],
       message: "Must be 5 or fewer in length.",
     });
-  return limitError(problems);
+  return formError(problems);
 }
 
 // receiving-and-responding#interaction-response-object-autocomplete: "max of 25 choices". A choice's
@@ -66,7 +68,7 @@ export function choicesLimitError(body: unknown): RestResponse | undefined {
         message: "Must be 100 or fewer in length.",
       });
   });
-  return limitError(problems);
+  return formError(problems);
 }
 
 // resources/channel#start-thread-from-message and #modify-channel-json-params-thread: a thread's
@@ -74,7 +76,7 @@ export function choicesLimitError(body: unknown): RestResponse | undefined {
 export function threadNameError(name: unknown): RestResponse | undefined {
   if (typeof name !== "string") return undefined;
   if (name.length >= 1 && name.length <= 100) return undefined;
-  return limitError([
+  return formError([
     {
       path: ["name"],
       message:
@@ -112,20 +114,20 @@ export function channelEditError(body: {
       path: ["rate_limit_per_user"],
       message: "Must be between 0 and 21600.",
     });
-  return limitError(problems);
+  return formError(problems);
 }
 
-function limitError(problems: Problem[]): RestResponse | undefined {
+/** 50035 Invalid Form Body naming each problem's field, or undefined when there's none. */
+export function formError(problems: [Problem, ...Problem[]]): RestResponse;
+export function formError(problems: Problem[]): RestResponse | undefined;
+export function formError(problems: Problem[]): RestResponse | undefined {
   if (problems.length === 0) return undefined;
   const errors: Record<string, unknown> = {};
-  for (const { path, message } of problems) {
+  for (const { path, message, code = "BASE_TYPE_MAX_LENGTH" } of problems) {
     let node = errors;
     for (const key of path) node = (node[String(key)] ??= {}) as typeof node;
     // oxlint-disable-next-line no-underscore-dangle -- Discord's error body names it `_errors`
-    ((node._errors ??= []) as unknown[]).push({
-      code: "BASE_TYPE_MAX_LENGTH",
-      message,
-    });
+    ((node._errors ??= []) as unknown[]).push({ code, message });
   }
   return {
     status: 400,
@@ -135,7 +137,6 @@ function limitError(problems: Problem[]): RestResponse | undefined {
 
 interface MessageBody {
   content?: string | null;
-  flags?: number;
   embeds?: Embed[] | null;
   components?: Component[] | null;
   poll?: {
@@ -159,8 +160,8 @@ interface Component {
   components?: Component[];
 }
 
-function messageProblems(body: MessageBody | undefined): Problem[] {
-  if (!body || typeof body !== "object") return [];
+/** What's over a limit in a message body; `v2` when the message has, or gets, IS_COMPONENTS_V2. */
+export function messageProblems(body: MessageBody, v2: boolean): Problem[] {
   const problems: Problem[] = [];
   const tooLong = (path: Problem["path"], text: unknown, max: number) => {
     if (typeof text === "string" && text.trim().length > max)
@@ -207,8 +208,7 @@ function messageProblems(body: MessageBody | undefined): Problem[] {
     });
 
   // resources/poll: question text up to 300, "up to 10" answers of up to 55, duration "up to 32
-  // days" in hours. At least one answer and a duration of at least 1 are inferred; so is the poll
-  // being refused beside IS_COMPONENTS_V2 as message#create-message says.
+  // days" in hours. At least one answer and a duration of at least 1 are inferred.
   if (body.poll) {
     tooLong(["poll", "question", "text"], body.poll.question?.text, 300);
     const answers = body.poll.answers ?? [];
@@ -230,31 +230,15 @@ function messageProblems(body: MessageBody | undefined): Problem[] {
         path: ["poll", "duration"],
         message: "Must be between 1 and 768.",
       });
-    if ((body.flags ?? 0) & MessageFlags.IsComponentsV2)
-      problems.push({
-        path: ["poll"],
-        message: "Cannot be used with the IS_COMPONENTS_V2 flag.",
-      });
   }
 
   // Components V2 (components/reference): "Messages allow up to 40 total components", nested ones
-  // and accessories counted (inferred); "the content and embeds fields will no longer work", which
-  // the mock answers with 50035 (inferred, not checked).
-  if ((body.flags ?? 0) & MessageFlags.IsComponentsV2) {
+  // and accessories counted (inferred).
+  if (v2) {
     if (countComponents(body.components ?? []) > 40)
       problems.push({
         path: ["components"],
         message: "Must be 40 or fewer in length.",
-      });
-    if (body.content)
-      problems.push({
-        path: ["content"],
-        message: "Cannot be used with the IS_COMPONENTS_V2 flag.",
-      });
-    if (body.embeds?.length)
-      problems.push({
-        path: ["embeds"],
-        message: "Cannot be used with the IS_COMPONENTS_V2 flag.",
       });
   } else {
     const rows = body.components ?? [];
@@ -300,26 +284,4 @@ function countComponents(components: NestedComponent[]): number {
       (c.accessory ? countComponents([c.accessory]) : 0),
     0,
   );
-}
-
-/** A reply to a message that isn't in the channel, as the contract run got it from the test guild. */
-export function unknownReplyError(): RestResponse {
-  return {
-    status: 400,
-    body: {
-      message: "Invalid Form Body",
-      code: 50035,
-      errors: {
-        message_reference: {
-          // oxlint-disable-next-line no-underscore-dangle -- Discord's error body names it `_errors`
-          _errors: [
-            {
-              code: "MESSAGE_REFERENCE_UNKNOWN_MESSAGE",
-              message: "Unknown message",
-            },
-          ],
-        },
-      },
-    },
-  };
 }

@@ -28,13 +28,11 @@ import {
   type APIModalInteractionResponseCallbackData,
   type APIUser,
   type RESTPatchAPIApplicationCommandJSONBody,
-  type RESTPatchAPIWebhookWithTokenMessageJSONBody,
-  type RESTPostAPIChannelMessageJSONBody,
   type RESTPostAPICurrentUserCreateDMChannelJSONBody,
   type RESTPostAPIInteractionCallbackJSONBody,
-  type RESTPostAPIInteractionFollowupJSONBody,
   type RESTPutAPIChannelPermissionJSONBody,
 } from "discord-api-types/v10";
+import { messageFile } from "./attachments.js";
 import { reasonOf, recordAudit, registerAuditLogRoutes } from "./audit.js";
 import { moderateMessage, registerAutoModRoutes } from "./automod.js";
 import {
@@ -49,11 +47,10 @@ import { deleteInvite, registerInviteRoutes } from "./invites.js";
 import {
   channelEditError,
   choicesLimitError,
-  messageLimitError,
   modalLimitError,
-  unknownReplyError,
 } from "./limits.js";
 import { banUser, kickMember, registerMemberRoutes } from "./members.js";
+import { messageEdit, newMessage } from "./message-body.js";
 import { registerMessageRoutes } from "./messages.js";
 import { registerMonetizationRoutes } from "./monetization.js";
 import {
@@ -62,9 +59,11 @@ import {
   guildPayload,
   interactionMember,
   Permission,
+  withoutContent,
 } from "./payloads.js";
 import { registerPermissionRoutes } from "./permissions.js";
-import { pollFrom, registerPollRoutes, removeVote, vote } from "./polls.js";
+import { pingsOf } from "./pings.js";
+import { registerPollRoutes, removeVote, vote } from "./polls.js";
 import {
   RestRouter,
   respond,
@@ -104,7 +103,8 @@ const realSetImmediate = globalThis.setImmediate;
 export interface FileUpload {
   name: string;
   data: Uint8Array;
-  contentType: string;
+  /** Discord goes by the name's extension; this is for a name that doesn't say. */
+  contentType?: string | undefined;
 }
 
 /** `bits` as the permission names a test author knows, e.g. "ManageGuild, BanMembers". */
@@ -1130,8 +1130,15 @@ export class DiscordMock {
       throw new Error(
         `discordjs-test-kit: ${user.username} can't edit ${shown(message)}: the thread is archived`,
       );
+    const written = content.trim();
     const updated = this.state.updateMessage(channel.id, message.id, {
-      content,
+      content: written,
+      ...pingsOf(this.state, {
+        channel,
+        authorId: user.id,
+        texts: [written],
+        repliedTo: message.referenced_message?.author,
+      }),
     });
     this.gateway.dispatchMessage("MESSAGE_UPDATE", updated);
     return updated;
@@ -1144,23 +1151,23 @@ export class DiscordMock {
     id?: string,
   ): APIMessage {
     this.requireMembership(user, channel);
-    const content = input.content ?? "";
-    const mentions = [...content.matchAll(/<@!?(\d+)>/g)].flatMap(
-      ([, userId]) => this.state.users.get(userId!) ?? [],
-    );
+    const content = (input.content ?? "").trim();
     let message: APIMessage | undefined;
     const post = () => {
       message = this.state.createMessage({
         channelId: channel.id,
         authorId: user.id,
         content,
-        files: input.files,
+        files: input.files?.map((file) => messageFile(file)),
         replyTo: input.replyTo?.id,
         id,
+        pings: pingsOf(this.state, {
+          channel,
+          authorId: user.id,
+          texts: [content],
+          repliedTo: input.replyTo?.author,
+        }),
       });
-      for (const mentioned of mentions)
-        if (!message.mentions.some((u) => u.id === mentioned.id))
-          message.mentions.push(mentioned);
       this.gateway.dispatchMessage("MESSAGE_CREATE", message);
       return message;
     };
@@ -1360,9 +1367,9 @@ export class DiscordMock {
       if (option.options)
         return this.uploadAttachmentOptions(option.options, channelId);
       if (option.type !== ApplicationCommandOptionType.Attachment) return [];
-      const attachment = this.state.storeAttachment(
+      const { attachment } = this.state.serveFile(
         channelId,
-        option.value as FileUpload,
+        messageFile(option.value as FileUpload),
       );
       option.value = attachment.id;
       return [attachment];
@@ -1749,9 +1756,9 @@ export class DiscordMock {
             },
             upload: (files) =>
               files.map((file) => {
-                const attachment = this.state.storeAttachment(
+                const { attachment } = this.state.serveFile(
                   run.channelId,
-                  file,
+                  messageFile(file),
                 );
                 uploaded.push(attachment);
                 return attachment.id;
@@ -1888,7 +1895,8 @@ export class DiscordMock {
       entitlements: [],
       authorizing_integration_owners: { 0: guild?.id ?? "0" },
       context: guild ? 0 : 1,
-      attachment_size_limit: 10 * 1024 * 1024,
+      // reference#uploading-files: "The default limit is 20 MiB".
+      attachment_size_limit: 20 * 1024 * 1024,
     });
     return run;
   }
@@ -2579,19 +2587,16 @@ export class DiscordMock {
       authed((req) => {
         const channel = state.channels.get(req.params.channelId!);
         if (!channel) return respond.unknownChannel();
-        const body = req.body as RESTPostAPIChannelMessageJSONBody | undefined;
-        const replyTo = body?.message_reference?.message_id;
-        // docs.discord.food/resources/message#create-message: a reply also needs READ_MESSAGE_HISTORY.
-        const denied = this.checkBotPerms(
-          channel,
-          Permission.SendMessages |
-            (replyTo ? Permission.ReadMessageHistory : 0n),
-        );
+        const denied = this.checkBotPerms(channel, Permission.SendMessages);
         if (denied) return denied;
-        if (replyTo && !this.historyIn(channel).some((m) => m.id === replyTo))
-          return unknownReplyError();
-        const overLimit = messageLimitError(body);
-        if (overLimit) return overLimit;
+        const { answer, post, nonce } = newMessage(this, {
+          route: "channel",
+          channel,
+          senderId: state.bot.id,
+          body: req.body,
+          files: req.files,
+        });
+        if (answer) return answer;
         // A user who turned off DMs from server members can't be messaged: 50007 "Cannot send
         // messages to this user" (Discord's code table). The 403 status is inferred, not checked.
         if (
@@ -2618,32 +2623,9 @@ export class DiscordMock {
             GatewayIntentBits.Guilds,
           );
         }
-        // resources/permissions: SEND_POLLS "Allows sending polls"; needed in guild channels
-        // (inferred: a DM has no permissions to check).
-        if (body?.poll && "guild_id" in channel && channel.guild_id) {
-          const noPolls = this.checkBotPerms(channel, Permission.SendPolls);
-          if (noPolls) return noPolls;
-        }
-        const message = state.createMessage({
-          channelId: channel.id,
-          authorId: state.bot.id,
-          content: body?.content,
-          embeds: body?.embeds,
-          components: body?.components,
-          flags: body?.flags,
-          poll: pollFrom(body?.poll),
-          replyTo,
-          pingReplied: body?.allowed_mentions?.replied_user ?? true,
-        });
-        this.gateway.dispatchMessage("MESSAGE_CREATE", message);
-        addMentionedToPrivateThread(
-          this,
-          channel,
-          [...(message.content ?? "").matchAll(/<@!?(\d+)>/g)].map(
-            ([, id]) => id!,
-          ),
-        );
-        return respond.json(message);
+        const message = post();
+        addMentionedToPrivateThread(this, channel, message.mentions);
+        return respond.json({ ...message, ...nonce });
       }),
     );
 
@@ -2682,22 +2664,14 @@ export class DiscordMock {
           (m) => m.id === req.params.messageId,
         );
         if (!message) return respond.unknownMessage();
-        if (message.author.id !== state.bot.id)
-          return respond.error(
-            403,
-            50005,
-            "Cannot edit a message authored by another user",
-          );
-        const overLimit =
-          pollEditGap(rest, message, req.body) ?? messageLimitError(req.body);
-        if (overLimit) return overLimit;
-        const updated = state.updateMessage(
-          message.channel_id,
-          message.id,
-          pickMessageFields(req.body),
-        );
-        this.gateway.dispatchMessage("MESSAGE_UPDATE", updated);
-        return respond.json(updated);
+        const { answer, apply } = messageEdit(this, {
+          route: "channel",
+          message,
+          senderId: state.bot.id,
+          body: req.body,
+          files: req.files,
+        });
+        return answer ?? respond.json(apply());
       }),
     );
 
@@ -2956,12 +2930,49 @@ export class DiscordMock {
     // The CDN: attachment bytes, unauthenticated like cdn.discordapp.com.
     rest.route("GET", "/attachments/:channelId/:attachmentId/:name", (req) => {
       const file = state.files.get(req.params.attachmentId!);
-      return file
-        ? { status: 200, file }
-        : respond.error(404, 0, "404: Not Found");
+      if (!file) return respond.error(404, 0, "404: Not Found");
+      const { content_type: type = "application/octet-stream" } =
+        file.attachment;
+      return { status: 200, file: { data: file.data, contentType: type } };
     });
 
     // ---- interactions ----
+    /** Who writes `run`'s reply, its follow-ups and their edits, and where. */
+    const writtenBy = (run: InteractionRun, req: RestRequest) => ({
+      route: "interaction" as const,
+      channel: state.requireChannel(run.channelId),
+      senderId: state.bot.id,
+      files: req.files,
+    });
+    /** What makes a message an answer to `run`; a follow-up names the reply it follows. */
+    const responseTo = (run: InteractionRun, followsUp?: string) => ({
+      webhookId: state.applicationId,
+      interaction: {
+        id: run.id,
+        type: run.type,
+        userId: run.userId,
+        guildId: run.guildId,
+        interactedMessageId: run.sourceMessageId,
+        originalResponseMessageId: followsUp,
+      },
+    });
+    const editOriginal = (
+      run: InteractionRun,
+      message: APIMessage,
+      req: RestRequest,
+    ) => {
+      const { answer, apply } = messageEdit(this, {
+        ...writtenBy(run, req),
+        message,
+        body: req.body,
+      });
+      if (answer) return answer;
+      const updated = apply();
+      run.state = "replied";
+      run.emit("change");
+      return respond.json(updated);
+    };
+
     rest.route("POST", "/interactions/:id/:token/callback", (req) => {
       const run = this.interactions.get(req.params.id!);
       if (!run || run.token !== req.params.token)
@@ -2987,26 +2998,34 @@ export class DiscordMock {
           ? modalLimitError(data)
           : isAutocomplete
             ? choicesLimitError(data)
-            : messageLimitError(data);
+            : undefined;
       if (overLimit) return overLimit;
-      run.responseType = type;
       switch (body.type) {
-        case InteractionResponseType.ChannelMessageWithSource:
+        case InteractionResponseType.ChannelMessageWithSource: {
+          const { answer, post } = newMessage(this, {
+            ...writtenBy(run, req),
+            body: data,
+          });
+          if (answer) return answer;
+          const message = post(responseTo(run));
+          run.ephemeral = !!((message.flags ?? 0) & MessageFlags.Ephemeral);
+          run.originalMessageId = message.id;
+          run.state = "replied";
+          break;
+        }
+        // Its `data` holds flags alone, "only EPHEMERAL" (interactions/receiving-and-responding
+        // #interaction-response-object-interaction-callback-type).
         case InteractionResponseType.DeferredChannelMessageWithSource: {
-          const deferred =
-            type === InteractionResponseType.DeferredChannelMessageWithSource;
-          const flags = body.data?.flags ?? 0;
-          run.ephemeral = !!(flags & MessageFlags.Ephemeral);
+          const flags = (body.data?.flags ?? 0) & MessageFlags.Ephemeral;
+          run.ephemeral = flags !== 0;
           const message = state.createMessage({
             channelId: run.channelId,
             authorId: state.bot.id,
-            ...(deferred ? {} : pickMessageFields(body.data)),
-            flags: flags | (deferred ? MessageFlags.Loading : 0),
-            interaction: interactionMetadata(run),
-            webhookId: state.applicationId,
+            flags: flags | MessageFlags.Loading,
+            ...responseTo(run),
           });
           run.originalMessageId = message.id;
-          run.state = deferred ? "deferred" : "replied";
+          run.state = "deferred";
           this.gateway.dispatchMessage("MESSAGE_CREATE", message);
           break;
         }
@@ -3020,18 +3039,13 @@ export class DiscordMock {
         case InteractionResponseType.UpdateMessage: {
           if (!run.sourceMessageId)
             return rest.gap(`callback type 7 on a ${run.type} interaction`);
-          const pollGap = pollEditGap(
-            rest,
-            state.requireMessage(run.channelId, run.sourceMessageId),
-            body.data,
-          );
-          if (pollGap) return pollGap;
-          const updated = state.updateMessage(
-            run.channelId,
-            run.sourceMessageId,
-            pickMessageFields(body.data),
-          );
-          this.gateway.dispatchMessage("MESSAGE_UPDATE", updated);
+          const { answer, apply } = messageEdit(this, {
+            ...writtenBy(run, req),
+            message: state.requireMessage(run.channelId, run.sourceMessageId),
+            body: data,
+          });
+          if (answer) return answer;
+          apply();
           run.state = "replied";
           break;
         }
@@ -3053,6 +3067,7 @@ export class DiscordMock {
         default:
           return rest.gap(`interaction callback type ${type}`);
       }
+      run.responseType = type;
       run.emit("change");
       if (req.query.get("with_response") !== "true") return respond.noContent();
       const original = run.original;
@@ -3084,20 +3099,9 @@ export class DiscordMock {
     rest.route("PATCH", "/webhooks/:appId/:token/messages/@original", (req) => {
       const run = runFor(req);
       if (!run || run.state === "pending") return respond.unknownWebhook();
-      const overLimit = messageLimitError(req.body);
-      if (overLimit) return overLimit;
       const original = run.original;
       if (!original) return respond.unknownMessage();
-      const pollGap = pollEditGap(rest, original, req.body);
-      if (pollGap) return pollGap;
-      const updated = state.updateMessage(run.channelId, original.id, {
-        ...pickMessageFields(req.body),
-        flags: (original.flags ?? 0) & ~MessageFlags.Loading,
-      });
-      this.gateway.dispatchMessage("MESSAGE_UPDATE", updated);
-      run.state = "replied";
-      run.emit("change");
-      return respond.json(updated);
+      return editOriginal(run, original, req);
     });
 
     rest.route("GET", "/webhooks/:appId/:token/messages/@original", (req) => {
@@ -3145,15 +3149,13 @@ export class DiscordMock {
       (req) => {
         const { refused, run, message } = followupFor(req);
         if (refused) return refused;
-        const overLimit =
-          pollEditGap(rest, message, req.body) ?? messageLimitError(req.body);
-        if (overLimit) return overLimit;
-        const updated = state.updateMessage(
-          message.channel_id,
-          message.id,
-          pickMessageFields(req.body),
-        );
-        this.gateway.dispatchMessage("MESSAGE_UPDATE", updated);
+        const { answer, apply } = messageEdit(this, {
+          ...writtenBy(run, req),
+          message,
+          body: req.body,
+        });
+        if (answer) return answer;
+        const updated = apply();
         run.emit("change");
         return respond.json(updated);
       },
@@ -3175,8 +3177,6 @@ export class DiscordMock {
     rest.route("POST", "/webhooks/:appId/:token", (req) => {
       const run = runFor(req);
       if (!run || run.state === "pending") return respond.unknownWebhook();
-      const overLimit = messageLimitError(req.body);
-      if (overLimit) return overLimit;
       // Discord's docs (discord-api-docs, Create Followup Message): right after a
       // DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE, a followup edits the loading message instead of
       // creating one, and the ephemeral flag is ignored.
@@ -3186,31 +3186,15 @@ export class DiscordMock {
         run.responseType ===
           InteractionResponseType.DeferredChannelMessageWithSource &&
         original
-      ) {
-        const updated = state.updateMessage(run.channelId, original.id, {
-          ...pickMessageFields(req.body),
-          flags: (original.flags ?? 0) & ~MessageFlags.Loading,
-        });
-        this.gateway.dispatchMessage("MESSAGE_UPDATE", updated);
-        run.state = "replied";
-        run.emit("change");
-        return respond.json(updated);
-      }
-      const message = state.createMessage({
-        channelId: run.channelId,
-        authorId: state.bot.id,
-        ...pickMessageFields(req.body),
-        flags:
-          (req.body as RESTPostAPIInteractionFollowupJSONBody | undefined)
-            ?.flags ?? 0,
-        interaction: {
-          ...interactionMetadata(run),
-          originalResponseMessageId: run.originalMessageId,
-        },
-        webhookId: state.applicationId,
+      )
+        return editOriginal(run, original, req);
+      const { answer, post } = newMessage(this, {
+        ...writtenBy(run, req),
+        body: req.body,
       });
+      if (answer) return answer;
+      const message = post(responseTo(run, run.originalMessageId));
       run.followups.push(message);
-      this.gateway.dispatchMessage("MESSAGE_CREATE", message);
       run.emit("change");
       return respond.json(message);
     });
@@ -3274,14 +3258,7 @@ export class DiscordMock {
       message.mentions.some((u) => u.id === this.state.bot.id)
     )
       return message;
-    return {
-      ...message,
-      content: "",
-      embeds: [],
-      attachments: [],
-      components: [],
-      poll: undefined,
-    };
+    return withoutContent(message);
   }
 
   /** What the bot holds in the guild, or in the channel's category when it has one. */
@@ -3341,49 +3318,6 @@ function pick(body: Record<string, unknown>, keys: string[]) {
   return Object.fromEntries(
     keys.filter((k) => k in body).map((k) => [k, body[k]]),
   );
-}
-
-function interactionMetadata(run: InteractionRun) {
-  return {
-    id: run.id,
-    type: run.type,
-    userId: run.userId,
-    guildId: run.guildId,
-    interactedMessageId: run.sourceMessageId,
-  };
-}
-
-/**
- * resources/poll: "After creation, the poll message cannot be edited", and the code table has
- * 520003 "Cannot edit a poll message". That's the poll: the contract run edited a poll message's
- * components and content with 200 each, and the poll stayed. An edit that sends a new `poll` is
- * still a Gap, as is adding a poll to a message that isn't a deferred reply still loading (that one
- * becomes the reply, inferred).
- */
-export function pollEditGap(
-  rest: RestRouter,
-  message: APIMessage,
-  raw: unknown,
-) {
-  const body = raw as RESTPostAPIChannelMessageJSONBody | undefined;
-  if (message.poll && body?.poll) return rest.gap("changing a message's poll");
-  if (body?.poll && !((message.flags ?? 0) & MessageFlags.Loading))
-    return rest.gap("adding a poll to a message in an edit");
-  return undefined;
-}
-
-export function pickMessageFields(raw: unknown) {
-  // The widest edit body: an interaction's webhook edit is the one that can carry a poll.
-  const body = raw as RESTPatchAPIWebhookWithTokenMessageJSONBody | undefined;
-  if (!body) return {};
-  const out: Partial<
-    Pick<APIMessage, "content" | "embeds" | "components" | "poll">
-  > = {};
-  if ("content" in body) out.content = body.content ?? "";
-  if ("embeds" in body) out.embeds = body.embeds ?? [];
-  if ("components" in body) out.components = body.components ?? [];
-  if (body.poll) out.poll = pollFrom(body.poll);
-  return out;
 }
 
 const OPTION_CHECKS: Partial<
@@ -3652,8 +3586,13 @@ function resolvedData(
   };
 }
 
-/** The text a user reads in a message: its content, then each embed's text. */
-export function readable(message: APIMessage): string {
+/** The text a user reads in a message: its content, each embed's text, and what it forwards. */
+export function readable(
+  message: Pick<
+    APIMessage,
+    "content" | "embeds" | "components" | "message_snapshots"
+  >,
+): string {
   return [
     message.content,
     ...(message.embeds ?? []).flatMap((embed) => [
@@ -3666,6 +3605,7 @@ export function readable(message: APIMessage): string {
     ...componentsIn(message)
       .filter((c) => c.type === ComponentType.TextDisplay)
       .map((c) => c.content),
+    ...(message.message_snapshots ?? []).map((s) => readable(s.message)),
   ]
     .filter(Boolean)
     .join("\n");
@@ -3679,7 +3619,9 @@ export function shown(message: APIMessage): string {
 }
 
 /** Every component on `message`, nested ones included (rows, and Components V2 containers and accessories). */
-function componentsIn(message: APIMessage): APIMessageComponent[] {
+function componentsIn(
+  message: Pick<APIMessage, "components">,
+): APIMessageComponent[] {
   const found: APIMessageComponent[] = [];
   const walk = (component: APIMessageComponent) => {
     found.push(component);

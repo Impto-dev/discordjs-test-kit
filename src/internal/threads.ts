@@ -6,10 +6,12 @@ import {
   MessageFlags,
   type APIChannel,
   type APIThreadChannel,
+  type APIUser,
   type RESTPostAPIChannelMessagesThreadsJSONBody,
   type RESTPostAPIChannelThreadsJSONBody,
 } from "discord-api-types/v10";
-import { messageLimitError, threadNameError } from "./limits.js";
+import { threadNameError } from "./limits.js";
+import { newMessage } from "./message-body.js";
 import type { DiscordMock } from "./mock.js";
 import { computePermissions, Permission } from "./payloads.js";
 import { respond, type RestHandler, type RestRequest } from "./rest.js";
@@ -348,27 +350,22 @@ export function registerThreadRoutes(
   // Start Thread in Forum or Media Channel: "The current user must have the SEND_MESSAGES
   // permission (CREATE_PUBLIC_THREADS is ignored)"; a PUBLIC_THREAD whose first message is
   // `message`, answered with the thread and that message nested. REQUIRE_TAG wants a tag: 40067
-  // (pairing inferred). Files on the starter message are a Gap. Fires THREAD_CREATE and the
-  // message's MESSAGE_CREATE. 201 like the other thread starts (inferred).
+  // (pairing inferred). Fires THREAD_CREATE and the message's MESSAGE_CREATE. 201 like the other
+  // thread starts, as the test guild answered on 2026-12-26.
   function startForumPost(req: RestRequest, forum: APIChannel) {
     const denied = refuse(forum, Permission.SendMessages);
     if (denied) return denied;
     const body = (req.body ?? {}) as Record<string, unknown>;
-    if (req.files?.length) return rest.gap("files on the bot's forum post");
     const badName = threadNameError(body.name ?? "");
     if (badName) return badName;
-    const message = (body.message ?? {}) as Record<string, unknown>;
-    if (
-      message.content == null &&
-      message.embeds == null &&
-      message.components == null &&
-      message.sticker_ids == null
-    )
-      return respond.error(400, 50006, "Cannot send an empty message");
-    if (message.sticker_ids != null)
-      return rest.gap("stickers on the bot's forum post");
-    const overLimit = messageLimitError(message);
-    if (overLimit) return overLimit;
+    const { answer, post } = newMessage(mock, {
+      route: "forum",
+      channel: forum,
+      senderId: bot,
+      body: body.message,
+      files: req.files,
+    });
+    if (answer) return answer;
     const tags = (body.applied_tags ?? []) as string[];
     const badTags = tagsError(
       forum,
@@ -391,16 +388,7 @@ export function registerThreadRoutes(
       appliedTags: tags,
     });
     announceCreate(thread);
-    const starter = state.createMessage({
-      id: thread.id,
-      channelId: thread.id,
-      authorId: bot,
-      content: message.content as string | undefined,
-      embeds: message.embeds as never,
-      components: message.components as never,
-      flags: message.flags as number | undefined,
-    });
-    gateway.dispatchMessage("MESSAGE_CREATE", starter);
+    const starter = post({ id: thread.id, channelId: thread.id });
     return respond.json({ ...withBotMember(thread), message: starter }, 201);
   }
 
@@ -470,11 +458,11 @@ export function announceMembers(
 export function addMentionedToPrivateThread(
   mock: DiscordMock,
   thread: APIChannel,
-  mentionedIds: string[],
+  mentioned: APIUser[],
 ) {
   if (thread.type !== ChannelType.PrivateThread) return;
   const guild = mock.state.requireGuild((thread as APIThreadChannel).guild_id!);
-  for (const userId of mentionedIds)
+  for (const { id: userId } of mentioned)
     if (
       guild.members.has(userId) &&
       mock.state.addThreadMember(thread.id, userId)

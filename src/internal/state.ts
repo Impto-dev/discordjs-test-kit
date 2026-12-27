@@ -4,13 +4,13 @@ import {
   ChannelType,
   type APIApplicationRoleConnectionMetadata,
   type APIApplicationCommand,
-  type APIAttachment,
   type APIAutoModerationRule,
   type APIApplicationCommandPermission,
   type APIAuditLogEntry,
   type APIBan,
   type ChannelFlags,
   type GuildMemberFlags,
+  MessageFlags,
   type UserFlags,
   type RoleFlags,
   type APIChannel,
@@ -23,11 +23,67 @@ import {
   type APIStageInstance,
   type APISoundboardSound,
   type APISticker,
+  type APIStickerItem,
   type APIUser,
   type APIVoiceState,
+  type MessageType,
   type RESTPostAPIApplicationCommandsJSONBody,
 } from "discord-api-types/v10";
+import {
+  componentsWithFiles,
+  shownParts,
+  type MessageFile,
+  type MessageParts,
+} from "./attachments.js";
+import type { Pings } from "./pings.js";
 import { snowflake } from "./snowflake.js";
+
+/** A change to a message. `files` replaces its `attachments`, which follow from it. */
+export type MessagePatch = Omit<Partial<APIMessage>, "attachments"> & {
+  files?: MessageFile[];
+};
+
+/** A new message, as `createMessage` takes it. */
+export interface MessageInput {
+  channelId: string;
+  /** Who wrote it, unless `author` says. */
+  authorId: string;
+  /** A webhook's message has an author who is no user. */
+  author?: APIUser;
+  /** On what an app's webhook sends. */
+  applicationId?: string;
+  /** Use this id, e.g. a forum post's starter message shares the thread's id. */
+  id?: string;
+  /** When `replyTo` and `interaction` don't say it. */
+  type?: MessageType;
+  content?: string;
+  tts?: boolean;
+  pings?: Pings;
+  /** Every file on the message, those its embeds show included. */
+  files?: MessageFile[];
+  /** As the author sent them: an `attachment://` url is resolved here. */
+  embeds?: APIMessage["embeds"];
+  components?: APIMessage["components"];
+  stickers?: APIStickerItem[];
+  flags?: number;
+  poll?: APIMessage["poll"];
+  /** The message this one replies to. */
+  replyTo?: string;
+  /** What this message forwards: a copy of it, and where it came from. */
+  forward?: Pick<APIMessage, "message_reference" | "message_snapshots">;
+  /** docs.discord.food/resources/message#message-interaction-metadata-structure */
+  interaction?: {
+    id: string;
+    type: number;
+    userId: string;
+    guildId?: string;
+    /** Component interactions only. */
+    interactedMessageId?: string;
+    /** Followups only. */
+    originalResponseMessageId?: string;
+  };
+  webhookId?: string;
+}
 
 /** A guild template (resources/guild-template): a snapshot of its guild, kept until synced. */
 export interface TemplateRecord {
@@ -109,8 +165,15 @@ export class DiscordState extends EventEmitter<{
   readonly closedDms = new Set<string>();
   /** Thread id to its members' join timestamps, by user id. */
   private readonly threadMemberIds = new Map<string, Map<string, string>>();
-  /** Bytes behind each attachment url, keyed by attachment id. */
-  readonly files = new Map<string, { data: Uint8Array; contentType: string }>();
+  /** What each attachment url serves, keyed by attachment id. */
+  readonly files = new Map<string, MessageFile>();
+  /** By message id: files an embed shows and embeds the message hides aren't on the message itself. */
+  readonly parts = new Map<string, MessageParts>();
+  /** The last message the bot sent with each nonce, for `enforce_nonce`. */
+  readonly nonces = new Map<
+    string,
+    { channelId: string; messageId: string; nonce: string | number; at: number }
+  >();
   /** Base for attachment urls; set when the server listens. */
   cdnUrl = "";
   /** Keyed by guild id or "global", then by `${type}:${name}`: names are unique per type and scope. */
@@ -280,6 +343,8 @@ export class DiscordState extends EventEmitter<{
   deleteChannel(id: string): APIChannel {
     const channel = this.requireChannel(id);
     this.channels.delete(id);
+    for (const message of this.messages.get(id) ?? [])
+      this.parts.delete(message.id);
     this.messages.delete(id);
     if ("guild_id" in channel && channel.guild_id) {
       const guild = this.requireGuild(channel.guild_id);
@@ -588,81 +653,50 @@ export class DiscordState extends EventEmitter<{
   /** Who reacted with what, keyed by `${messageId}:${emoji}`. */
   readonly reactors = new Map<string, Set<string>>();
 
-  /** Keeps `file`'s bytes for the CDN route and returns the attachment object that points at them. */
-  storeAttachment(
-    channelId: string,
-    file: { name: string; data: Uint8Array; contentType: string },
-  ): APIAttachment {
-    const attachmentId = snowflake();
-    this.files.set(attachmentId, {
-      data: file.data,
-      contentType: file.contentType,
-    });
+  /** Serves `file` from the CDN route, and gives its attachment the url. */
+  serveFile(channelId: string, file: MessageFile): MessageFile {
+    const { attachment } = file;
+    this.files.set(attachment.id, file);
     // Real urls point at cdn.discordapp.com and carry signed ex/is/hm params; inferred shape.
-    const url = `${this.cdnUrl}/attachments/${channelId}/${attachmentId}/${encodeURIComponent(file.name)}`;
-    return {
-      id: attachmentId,
-      filename: file.name,
-      size: file.data.byteLength,
-      url,
-      proxy_url: url,
-      content_type: file.contentType,
-    };
+    attachment.url = `${this.cdnUrl}/attachments/${channelId}/${attachment.id}/${encodeURIComponent(attachment.filename)}`;
+    attachment.proxy_url = attachment.url;
+    return file;
   }
 
-  createMessage(input: {
-    channelId: string;
-    authorId: string;
-    content?: string;
-    /** Files the author uploaded; served at `cdnUrl`. */
-    files?: { name: string; data: Uint8Array; contentType: string }[];
-    /** The message this one replies to. */
-    replyTo?: string;
-    /** Whether the reply pings the replied-to author (Discord's default; allowed_mentions.replied_user). */
-    pingReplied?: boolean;
-    /** Use this id, e.g. a forum post's starter message shares the thread's id. */
-    id?: string;
-    embeds?: APIMessage["embeds"];
-    components?: APIMessage["components"];
-    flags?: number;
-    /** docs.discord.food/resources/message#message-interaction-metadata-structure */
-    interaction?: {
-      id: string;
-      type: number;
-      userId: string;
-      guildId?: string;
-      /** Component interactions only. */
-      interactedMessageId?: string;
-      /** Followups only. */
-      originalResponseMessageId?: string;
-    };
-    webhookId?: string;
-    poll?: APIMessage["poll"];
-  }): APIMessage {
+  createMessage(input: MessageInput): APIMessage {
     const channel = this.requireChannel(input.channelId);
     // No guild_id: Discord sends it on gateway dispatches only, not in REST message objects.
     const id = input.id ?? snowflake();
-    const attachments = (input.files ?? []).map((file) =>
-      this.storeAttachment(channel.id, file),
-    );
+    const parts: MessageParts = {
+      files: (input.files ?? []).map((file) =>
+        this.serveFile(channel.id, file),
+      ),
+      embeds: input.embeds ?? [],
+    };
+    this.parts.set(id, parts);
+    const flags =
+      (input.flags ?? 0) | (input.forward ? MessageFlags.HasSnapshot : 0);
     const message: APIMessage = {
       id,
       channel_id: channel.id,
-      author: this.requireUser(input.authorId),
+      author: input.author ?? this.requireUser(input.authorId),
       content: input.content ?? "",
       timestamp: new Date().toISOString(),
       edited_timestamp: null,
-      tts: false,
+      tts: input.tts ?? false,
       mention_everyone: false,
       mentions: [],
       mention_roles: [],
-      attachments,
-      embeds: input.embeds ?? [],
-      components: withIds(input.components ?? []),
+      ...input.pings,
+      ...shownParts(parts, flags),
+      components: withIds(
+        componentsWithFiles(input.components ?? [], parts.files),
+      ),
+      ...(input.stickers?.length ? { sticker_items: input.stickers } : {}),
       pinned: false,
       // 20 CHAT_INPUT_COMMAND for any interaction response, followups and component replies
       // included: inferred, not checked (the docs only describe 20 as the slash command reply).
-      type: input.interaction ? 20 : input.replyTo ? 19 : 0,
+      type: input.interaction ? 20 : input.replyTo ? 19 : (input.type ?? 0),
       // docs.discord.food/resources/message: referenced_message accompanies a REPLY. discord.js
       // reads mentions.repliedUser from its author (Message#_patch).
       ...(input.replyTo
@@ -686,9 +720,11 @@ export class DiscordState extends EventEmitter<{
             },
           }
         : {}),
-      flags: input.flags ?? 0,
+      ...input.forward,
+      flags,
       ...(input.poll ? { poll: input.poll } : {}),
       ...(input.webhookId ? { webhook_id: input.webhookId } : {}),
+      ...(input.applicationId ? { application_id: input.applicationId } : {}),
       ...(input.interaction
         ? {
             interaction_metadata: {
@@ -714,11 +750,6 @@ export class DiscordState extends EventEmitter<{
           }
         : {}),
     };
-    if (input.replyTo && (input.pingReplied ?? true)) {
-      const author = message.referenced_message!.author;
-      if (!message.mentions.some((u) => u.id === author.id))
-        message.mentions.push(author);
-    }
     this.messages.get(channel.id)!.push(message);
     // docs.discord.food/topics/threads: message_count and total_message_sent count MESSAGE_CREATEs.
     if ("thread_metadata" in channel) {
@@ -739,19 +770,37 @@ export class DiscordState extends EventEmitter<{
     const messages = this.messages.get(channelId) ?? [];
     const index = messages.findIndex((m) => m.id === messageId);
     if (index >= 0) messages.splice(index, 1);
+    this.parts.delete(messageId);
   }
 
+  /**
+   * Changes the message: `files` and `embeds` as `createMessage` takes them. It counts as an edit,
+   * with a new `edited_timestamp`, unless `patch` has one.
+   */
   updateMessage(
     channelId: string,
     messageId: string,
-    patch: Partial<APIMessage>,
+    { files, embeds, components, ...rest }: MessagePatch,
   ): APIMessage {
     const message = this.requireMessage(channelId, messageId);
-    if (patch.components)
-      patch = { ...patch, components: withIds(patch.components) };
-    Object.assign(message, patch, {
-      edited_timestamp: new Date().toISOString(),
-    });
+    const parts = this.parts.get(messageId)!;
+    // A file the message already had keeps the url it has.
+    if (files)
+      parts.files = files.map((file) =>
+        this.files.has(file.attachment.id)
+          ? file
+          : this.serveFile(channelId, file),
+      );
+    if (embeds) parts.embeds = embeds;
+    Object.assign(
+      message,
+      { edited_timestamp: new Date().toISOString() },
+      rest,
+      components && {
+        components: withIds(componentsWithFiles(components, parts.files)),
+      },
+    );
+    Object.assign(message, shownParts(parts, message.flags ?? 0));
     this.emit("messageUpdate", message);
     return message;
   }

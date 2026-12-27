@@ -1,13 +1,15 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   ChannelType,
   GatewayDispatchEvents,
   GatewayIntentBits,
   MessageFlags,
   type APIChannel,
+  type APIUser,
 } from "discord-api-types/v10";
-import { messageLimitError } from "./limits.js";
-import { pickMessageFields, pollEditGap, type DiscordMock } from "./mock.js";
+import { copiesOf } from "./attachments.js";
+import { messageEdit, newMessage } from "./message-body.js";
+import type { DiscordMock } from "./mock.js";
 import { computePermissions, Permission } from "./payloads.js";
 import { respond, type RestHandler, type RestRequest } from "./rest.js";
 import { snowflake } from "./snowflake.js";
@@ -241,9 +243,27 @@ export function registerWebhookRoutes(
     isApp(req) ? undefined : remove(req),
   );
 
-  // Execute Webhook: the message's author is the webhook (its name, or `username` for this
-  // message), with webhook_id. `wait=true` answers the message, otherwise 204. Threads, files and
-  // forum channels are a Gap.
+  /** Who a webhook's message is from: the webhook, under the name and picture the message gives. */
+  const authorOf = (
+    webhook: WebhookRecord,
+    {
+      username,
+      avatar_url: avatar,
+    }: { username?: string; avatar_url?: string },
+  ): APIUser => ({
+    id: webhook.id,
+    username: username ?? webhook.name,
+    discriminator: "0000",
+    global_name: null,
+    // Discord copies the picture and names it by a hash. The test guild's first answer with a new
+    // one still had null, and every message after it the hash.
+    avatar: avatar ? createHash("md5").update(avatar).digest("hex") : null,
+    bot: true,
+  });
+
+  // Execute Webhook: the message's author is the webhook, with webhook_id. `wait=true` answers the
+  // message, and so does one with a file ("Treated as `true` when the request includes file
+  // attachments"), otherwise 204. Threads and forum channels are a Gap.
   rest.route("POST", "/webhooks/:webhookId/:token", (req) => {
     if (isApp(req)) return undefined;
     const { refused, webhook } = named(req);
@@ -254,33 +274,22 @@ export function registerWebhookRoutes(
       return rest.gap("executing a webhook into a thread");
     if (!state.messages.has(channel.id))
       return rest.gap("executing a webhook in a channel without messages");
-    if (body.content == null && body.embeds == null && body.components == null)
-      // "You must provide a value for at least one of content, embeds, components, file, or poll":
-      // 50006 "Cannot send an empty message" from the code table (pairing inferred).
-      return respond.error(400, 50006, "Cannot send an empty message");
-    const overLimit = messageLimitError(body);
-    if (overLimit) return overLimit;
-    const username = (body.username as string | undefined) ?? webhook.name;
-    const message = state.createMessage({
-      channelId: channel.id,
-      authorId: bot,
-      content: body.content as string | undefined,
-      embeds: body.embeds as never,
-      components: body.components as never,
-      webhookId: webhook.id,
+    const { answer, post } = newMessage(mock, {
+      route: "webhook",
+      channel,
+      senderId: webhook.creatorId,
+      body,
+      files: req.files,
     });
-    // A message from a webhook an app created carries the app's id (contract run 48617148198).
-    if (webhook.creatorId === bot) message.application_id = state.applicationId;
-    message.author = {
-      id: webhook.id,
-      username,
-      discriminator: "0000",
-      global_name: null,
-      avatar: null,
-      bot: true,
-    };
-    gateway.dispatchMessage("MESSAGE_CREATE", message);
-    return req.query.get("wait") === "true"
+    if (answer) return answer;
+    const message = post({
+      webhookId: webhook.id,
+      author: authorOf(webhook, body),
+      // A message from a webhook an app created carries the app's id (contract run 48617148198).
+      applicationId:
+        webhook.creatorId === bot ? state.applicationId : undefined,
+    });
+    return req.query.get("wait") === "true" || req.files.length
       ? respond.json(message)
       : respond.noContent();
   });
@@ -300,7 +309,9 @@ export function registerWebhookRoutes(
       ?.find(
         (m) => m.id === req.params.messageId && m.webhook_id === webhook.id,
       );
-    return message ? { message } : { refused: respond.unknownMessage() };
+    return message
+      ? { webhook, message }
+      : { refused: respond.unknownMessage() };
   };
   rest.route(
     "GET",
@@ -316,18 +327,16 @@ export function registerWebhookRoutes(
     "/webhooks/:webhookId/:token/messages/:messageId",
     (req) => {
       if (isApp(req)) return undefined;
-      const { refused, message } = sentBy(req);
+      const { refused, webhook, message } = sentBy(req);
       if (refused) return refused;
-      const overLimit =
-        pollEditGap(rest, message, req.body) ?? messageLimitError(req.body);
-      if (overLimit) return overLimit;
-      const updated = state.updateMessage(
-        message.channel_id,
-        message.id,
-        pickMessageFields(req.body),
-      );
-      gateway.dispatchMessage("MESSAGE_UPDATE", updated);
-      return respond.json(updated);
+      const { answer, apply } = messageEdit(mock, {
+        route: "webhook",
+        message,
+        senderId: webhook.creatorId,
+        body: req.body,
+        files: req.files,
+      });
+      return answer ?? respond.json(apply());
     },
   );
   rest.route(
@@ -389,7 +398,8 @@ export function registerWebhookRoutes(
   // with a message_reference to the original (resources/message#message-flags,
   // #message-reference-object). A second crosspost is 40033 (RESTJSONErrorCodes
   // ThisMessageWasAlreadyCrossposted); a channel that isn't an announcement channel is 50024 as
-  // above. The copy's author being the follower webhook named after the source is inferred.
+  // above. The copy's author being the follower webhook named after the source is inferred, and so
+  // are its files, stickers and components being the original's.
   rest.route(
     "POST",
     "/channels/:channelId/messages/:messageId/crosspost",
@@ -424,22 +434,21 @@ export function registerWebhookRoutes(
       gateway.dispatchMessage("MESSAGE_UPDATE", updated);
       for (const follower of state.webhooks.values()) {
         if (follower.sourceChannelId !== channel.id) continue;
+        const { files, embeds } = state.parts.get(message.id)!;
         const copy = state.createMessage({
           channelId: follower.channelId,
           authorId: bot,
+          author: authorOf(follower, {}),
           content: message.content,
-          embeds: message.embeds,
+          embeds,
+          files: copiesOf(files),
+          components: message.components,
+          stickers: message.sticker_items,
           webhookId: follower.id,
-          flags: MessageFlags.IsCrosspost,
+          flags:
+            MessageFlags.IsCrosspost |
+            ((message.flags ?? 0) & MessageFlags.IsComponentsV2),
         });
-        copy.author = {
-          id: follower.id,
-          username: follower.name,
-          discriminator: "0000",
-          global_name: null,
-          avatar: null,
-          bot: true,
-        };
         copy.message_reference = {
           type: 0,
           message_id: message.id,

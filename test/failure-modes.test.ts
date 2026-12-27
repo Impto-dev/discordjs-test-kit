@@ -215,7 +215,7 @@ describe("rate limited", () => {
       () => respond.rateLimited({ retryAfter: 5 }),
       { once: true },
     );
-    expect((await announce()).content).toMatch(/^failed: /);
+    expect((await announce()).content).toMatch(/^failed:/);
     const error = bot.errors[0] as RateLimitError;
     expect(error).toBeInstanceOf(RateLimitError);
     expect(error.retryAfter).toBeGreaterThanOrEqual(5000); // + @discordjs/rest's 50ms offset

@@ -199,7 +199,7 @@ it("refuses a reply without Read Message History, even with Send Messages", asyn
   });
 
   // Assert
-  expect((await refusal(sent)).code).toBe(50013);
+  expect((await refusal(sent)).code).toBe(160002);
 });
 
 it("refuses to list who reacted without Read Message History, with Missing Access", async () => {

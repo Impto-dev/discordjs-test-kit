@@ -9,7 +9,17 @@ export interface RestRequest {
   headers: IncomingMessage["headers"];
   /** Parsed JSON body, or payload_json for multipart. */
   body: unknown;
-  files: UploadedFile[];
+  files: Upload[];
+}
+
+/** A file a multipart request carries. */
+export interface Upload {
+  /** The form field it came in: `files[0]` for a message's first file. */
+  part: string;
+  name: string;
+  /** The part's own Content-Type. */
+  contentType: string;
+  data: Uint8Array;
 }
 
 export interface RestResponse {
@@ -217,22 +227,24 @@ export class RestRouter {
   }
 }
 
-// FormData's own entry type, not the global File: consumers typecheck this source, and under
-// @types/node the global File (node:buffer) and undici's File don't match.
-type UploadedFile = Exclude<ReturnType<FormData["get"]>, string | null>;
-
 async function parseBody(
   raw: Buffer,
   contentType: string | undefined,
-): Promise<{ body: unknown; files: UploadedFile[] }> {
+): Promise<{ body: unknown; files: Upload[] }> {
   if (!raw.length) return { body: undefined, files: [] };
   if (contentType?.startsWith("multipart/form-data")) {
     const form = await new Response(new Uint8Array(raw), {
       headers: { "content-type": contentType },
     }).formData();
-    const files = [...form.values()].filter(
-      (v): v is UploadedFile => typeof v !== "string",
-    );
+    const files: Upload[] = [];
+    for (const [part, file] of form.entries())
+      if (typeof file !== "string")
+        files.push({
+          part,
+          name: file.name,
+          contentType: file.type,
+          data: new Uint8Array(await file.arrayBuffer()),
+        });
     const json = form.get("payload_json");
     if (typeof json === "string") return { body: JSON.parse(json), files };
     // Without payload_json the fields are the body, as @discordjs/rest sends them with

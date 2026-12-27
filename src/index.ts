@@ -503,8 +503,10 @@ class Discord {
     private readonly quietTimeMs: number,
   ) {
     onTestFinished(() => this.close());
+    // Only the bot makes webhooks here, so what one posts under its own name is the bot's doing too.
     const record = (message: APIMessage) => {
-      if (message.author.id === mock.state.bot.id) this.written.add(message);
+      if (message.author.id === mock.state.bot.id || message.webhook_id)
+        this.written.add(message);
     };
     mock.state.on("messageCreate", record);
     mock.state.on("messageUpdate", record);
