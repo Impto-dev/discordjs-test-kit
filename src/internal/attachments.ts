@@ -18,7 +18,7 @@ import { snowflake } from "./snowflake.js";
 export interface UploadedFile {
   name: string;
   data: Uint8Array;
-  /** Used when the name's extension doesn't say what the file is. */
+  /** What a test says Discord calls it, for an extension that isn't in `CONTENT_TYPES`. */
   contentType?: string | undefined;
 }
 
@@ -44,6 +44,8 @@ export interface MessageFile {
 /** What Discord serves a file as, by extension, for each extension the test guild was asked about. */
 export const CONTENT_TYPES = new Map(
   Object.entries({
+    // Discord gives these no type, whatever the upload said.
+    "": "jsonl ndjson conf cfg env",
     "text/plain; charset=utf-8":
       "txt log yaml yml toml ini scss tsx jsx cs go php lua kt swift",
     "text/markdown; charset=utf-8": "md",
@@ -140,8 +142,8 @@ function storedName(name: string): string {
 
 /**
  * `file` as Discord keeps it. The type goes by the stored name's extension, whatever the upload
- * said. When the stored name isn't the uploaded one, the uploaded one becomes the title, unless
- * `entry` has a title.
+ * said, and a name without one has no type. When the stored name isn't the uploaded one, the uploaded
+ * one becomes the title, unless `entry` has a title.
  */
 export function messageFile(
   file: UploadedFile,
@@ -149,7 +151,7 @@ export function messageFile(
 ): MessageFile {
   const filename = storedName(entry.filename ?? file.name);
   const extension = extname(filename).slice(1).toLowerCase();
-  const type = CONTENT_TYPES.get(extension) ?? file.contentType;
+  const type = extension && (CONTENT_TYPES.get(extension) ?? file.contentType);
   const title =
     entry.title ??
     (filename === file.name

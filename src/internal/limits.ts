@@ -151,6 +151,9 @@ interface Embed {
   fields?: { name?: string; value?: string }[];
   footer?: { text?: string };
   author?: { name?: string };
+  url?: string;
+  image?: { url?: string };
+  thumbnail?: { url?: string };
 }
 interface Component {
   type: number;
@@ -158,6 +161,77 @@ interface Component {
   label?: string;
   options?: unknown[];
   components?: Component[];
+}
+
+const REQUIRED = {
+  code: "BASE_TYPE_REQUIRED",
+  message: "This field is required",
+};
+
+/** Each null in a list somewhere in `value`, as discord.js sends an `undefined` one. */
+const nullsIn = (
+  value: unknown,
+  problem: Omit<Problem, "path">,
+  path: Problem["path"] = [],
+): Problem[] =>
+  Object.entries((typeof value === "object" && value) || {}).flatMap(
+    ([key, item]) =>
+      item === null && Array.isArray(value)
+        ? [{ path: [...path, key], ...problem }]
+        : nullsIn(item, problem, [...path, key]),
+  );
+
+/**
+ * The nulls in a message body's lists. Discord's names for them are what the test guild answered on
+ * 2026-12-26; for one in a poll, or further inside an embed, they're inferred.
+ */
+export const nullProblems = (
+  body: Partial<
+    Record<
+      "embeds" | "attachments" | "poll" | "components" | "sticker_ids",
+      unknown
+    >
+  >,
+): Problem[] => {
+  const { embeds, attachments, poll, components, sticker_ids } = body;
+  return [
+    ...nullsIn(
+      { embeds, attachments, poll },
+      {
+        code: "LIST_ITEM_VALUE_REQUIRED",
+        message: "List item values of ModelType are required",
+      },
+    ),
+    ...nullsIn({ components, sticker_ids }, REQUIRED),
+  ];
+};
+
+/**
+ * An embed's links that aren't urls. The test guild answered `url` and `image` on 2026-12-26;
+ * `thumbnail` is inferred.
+ */
+function urlProblems(embed: Embed, i: number): Problem[] {
+  const malformed = {
+    code: "URL_TYPE_INVALID_URL",
+    message: "Not a well formed URL.",
+  };
+  const pictures = (["image", "thumbnail"] as const).flatMap((key) => {
+    const url = embed[key]?.url;
+    return url && !url.startsWith("attachment://") && !URL.canParse(url)
+      ? [{ path: ["embeds", i, key, "url"], ...malformed }]
+      : [];
+  });
+  if (!embed.url || /^https?:\/\//i.test(embed.url)) return pictures;
+  const path = ["embeds", i, "url"];
+  return [
+    {
+      path,
+      code: "URL_TYPE_INVALID_SCHEME",
+      message: `Scheme "${embed.url.split(":")[0]!.toLowerCase()}" is not supported. Scheme must be one of ('http', 'https').`,
+    },
+    { path, ...malformed },
+    ...pictures,
+  ];
 }
 
 /** What's over a limit in a message body; `v2` when the message has, or gets, IS_COMPONENTS_V2. */
@@ -195,11 +269,17 @@ export function messageProblems(body: MessageBody, v2: boolean): Problem[] {
       tooLong(["embeds", i, "fields", j, "value"], field.value, 1024);
       total += count(field.name) + count(field.value);
     });
-    total +=
+    const text =
       count(embed.title) +
       count(embed.description) +
       count(embed.footer?.text) +
       count(embed.author?.name);
+    total += text;
+    problems.push(...urlProblems(embed, i));
+    // A color, a timestamp or a url alone shows nothing. A picture does, even one that names no file
+    // (test guild, 2026-12-26).
+    if (!text && !fields.length && !embed.image?.url && !embed.thumbnail?.url)
+      problems.push({ path: ["embeds", i, "description"], ...REQUIRED });
   });
   if (total > 6000)
     problems.push({

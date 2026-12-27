@@ -795,11 +795,12 @@ export class DiscordState extends EventEmitter<{
     const parts = this.parts.get(messageId)!;
     // A file the message already had keeps the url it has.
     if (files)
-      parts.files = files.map((file) =>
-        this.files.has(file.attachment.id)
-          ? file
-          : this.serveFile(channelId, file),
-      );
+      parts.files = files.map((file) => {
+        const { id, url } = file.attachment;
+        if (!url) return this.serveFile(channelId, file);
+        this.files.set(id, file);
+        return file;
+      });
     if (embeds) parts.embeds = embeds;
     Object.assign(
       message,

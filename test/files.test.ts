@@ -8,6 +8,7 @@ import {
   GatewayIntentBits,
   MediaGalleryBuilder,
   MessageFlags,
+  Routes,
   type ForumChannel,
   type Interaction,
   type Message,
@@ -81,6 +82,38 @@ it("stores a file under the name Discord would, with the given one as its title"
     title: "Résumé final",
   });
   expect(unreadable!.name).toMatch(/^[0-9a-f]{16}\.txt$/);
+});
+
+it("types a file by its extension alone, and leaves the type out when that says nothing", async () => {
+  // Arrange
+  const { general, alice, channel } = await world();
+  const png = Buffer.from("89504e470d0a1a0a", "hex");
+
+  // Act
+  const sent = await channel.send({
+    files: [
+      new AttachmentBuilder(png, { name: "chart" }),
+      new AttachmentBuilder(png, { name: "chart.txt" }),
+      file("rows.jsonl"),
+    ],
+  });
+  const posted = alice.post(general, {
+    files: [
+      { name: "chart", data: png, contentType: "image/png" },
+      { name: "water.xyz", data: png, contentType: "chemical/x-xyz" },
+    ],
+  });
+
+  // Assert
+  expect(sent.attachments.map((attachment) => attachment.contentType)).toEqual([
+    null,
+    "text/plain; charset=utf-8",
+    null,
+  ]);
+  expect(posted.attachments.map((a) => a.content_type)).toEqual([
+    undefined,
+    "chemical/x-xyz",
+  ]);
 });
 
 it("marks a file as a spoiler", async () => {
@@ -236,6 +269,29 @@ it("keeps, adds, replaces and removes files on an edit", async () => {
   expect(oneAdded).toEqual(["a.txt", "c.txt"]);
   expect(replaced).toEqual(["d.txt"]);
   expect(removed).toEqual([]);
+});
+
+it("redescribes a file an edit keeps, but doesn't rename it or take one that isn't there", async () => {
+  // Arrange
+  const { channel, client } = await world();
+  const sent = await channel.send({ files: [file("a.txt")] });
+  const { id } = sent.attachments.first()!;
+  const edit = (entry: object) =>
+    client.rest.patch(Routes.channelMessage(channel.id, sent.id), {
+      body: { attachments: [entry] },
+    });
+
+  // Act
+  const described = await edit({ id, description: "Scores" });
+  const renamed = edit({ id, filename: "b.txt" });
+  const absent = edit({ id: "1" });
+
+  // Assert
+  expect(described).toMatchObject({
+    attachments: [{ id, filename: "a.txt", description: "Scores" }],
+  });
+  await expect(renamed).rejects.toMatchObject({ code: 50035 });
+  await expect(absent).rejects.toMatchObject({ code: 50035 });
 });
 
 it("takes files on an interaction's reply, its edit and its follow-ups", async () => {

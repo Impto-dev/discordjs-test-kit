@@ -6,7 +6,7 @@ import {
   MessageFlags,
   type APIChannel,
   type APIThreadChannel,
-  type APIUser,
+  type APIMessage,
   type RESTPostAPIChannelMessagesThreadsJSONBody,
   type RESTPostAPIChannelThreadsJSONBody,
 } from "discord-api-types/v10";
@@ -456,18 +456,20 @@ export function announceMembers(
 
 /**
  * Discord's docs don't say it, but a message in a private thread adds the members it mentions, and so
- * does an edit. The test guild did both on 2026-12-26, and added nobody for a mention
- * `allowed_mentions` silenced. Without it, a bot that opens a private thread and greets the user by
- * mention would fail a test it passes on Discord.
+ * does an edit. The test guild did both on 2026-12-26 for a bot's messages, and added nobody for a
+ * mention `allowed_mentions` silenced. Without it, a bot that opens a private thread and greets the
+ * user by mention would fail a test it passes on Discord. That a member's message and an interaction's
+ * answer add them too, and one only a member can see doesn't, is inferred.
  */
 export function addMentionedToPrivateThread(
   mock: DiscordMock,
-  thread: APIChannel,
-  mentioned: APIUser[],
+  { channel_id, mentions, flags }: APIMessage,
 ) {
+  const thread = mock.state.requireChannel(channel_id);
   if (thread.type !== ChannelType.PrivateThread) return;
+  if ((flags ?? 0) & MessageFlags.Ephemeral) return;
   const guild = mock.state.requireGuild((thread as APIThreadChannel).guild_id!);
-  for (const { id: userId } of mentioned)
+  for (const { id: userId } of mentions)
     if (
       guild.members.has(userId) &&
       mock.state.addThreadMember(thread.id, userId)

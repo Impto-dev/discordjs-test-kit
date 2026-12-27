@@ -8,6 +8,8 @@ import {
   Routes,
   StickerFormatType,
   TextDisplayBuilder,
+  type APIEmbed,
+  type APIMessage,
   type DiscordAPIError,
   type ForumChannel,
   type Message,
@@ -225,11 +227,12 @@ it("refuses text beside Components V2, and taking the flag off", async () => {
 
 it("lets the bot hide embeds on a member's message, with Manage Messages, and nothing else", async () => {
   // Arrange
-  const { discord, general, alice, client } = await world(
+  const { discord, server, general, client } = await world(
     Permission.ManageMessages,
   );
+  const status = discord.member(server, "Status", { bot: true });
   const theirs = await read(client, () =>
-    alice.post(general, { content: "https://example.com" }),
+    status.post(general, { embeds: [{ title: "Down" }] }),
   );
 
   // Act
@@ -240,6 +243,7 @@ it("lets the bot hide embeds on a member's message, with Manage Messages, and no
 
   // Assert
   expect(hidden.flags.has(MessageFlags.SuppressEmbeds)).toBe(true);
+  expect(hidden.embeds).toEqual([]);
   expect(rewritten).toEqual([50005]);
   expect(shownAgain).toEqual([50013]);
 });
@@ -350,4 +354,167 @@ it("reports a message field the kit doesn't model, naming it", async () => {
   mock.rest.unhandled.length = 0;
   await client.destroy();
   await mock.close();
+});
+
+it("refuses an embed that shows nothing, or whose link isn't one", async () => {
+  // Arrange
+  const { channel } = await world();
+  const send = (...embeds: APIEmbed[]) => channel.send({ embeds });
+
+  // Act
+  const refused = await refusals(
+    send({}),
+    send({ color: 5, timestamp: "2026-12-26T00:00:00.000Z" }),
+    send({ title: "   " }),
+    send({ title: "Up" }, {}),
+    send({ title: "Up", url: "status" }),
+    send({ title: "Up", image: { url: "up.png" } }),
+    send({ image: { url: "attachment://missing.png" } }),
+    send({ author: { name: "Status" } }),
+  );
+
+  // Assert
+  expect(refused).toEqual([...Array(6).fill(50035), "accepted", "accepted"]);
+});
+
+it("trims an embed's text", async () => {
+  // Arrange
+  const { channel } = await world();
+
+  // Act
+  const sent = await channel.send({
+    embeds: [
+      {
+        title: " Up ",
+        description: " since noon\n",
+        fields: [{ name: " API ", value: " ok " }],
+        footer: { text: " Status " },
+      },
+    ],
+  });
+
+  // Assert
+  expect(sent.embeds[0]!.toJSON()).toMatchObject({
+    title: "Up",
+    description: "since noon",
+    fields: [{ name: "API", value: "ok" }],
+    footer: { text: "Status" },
+  });
+});
+
+it("refuses a null in a list, as discord.js sends an undefined one", async () => {
+  // Arrange
+  const { channel, client } = await world();
+  const sent = await channel.send("hi");
+  const post = (body: object) =>
+    client.rest.post(Routes.channelMessages(channel.id), {
+      body: { content: "hi", ...body },
+    });
+
+  // Act
+  const refused = await refusals(
+    post({ embeds: [null] }),
+    post({ components: [null] }),
+    post({ components: [{ type: 1, components: [null] }] }),
+    post({ attachments: [null] }),
+    post({ sticker_ids: [null] }),
+    client.rest.patch(Routes.channelMessage(channel.id, sent.id), {
+      body: { embeds: [null] },
+    }),
+  );
+
+  // Assert
+  expect(refused).toEqual(Array(6).fill(50035));
+});
+
+it("keeps embeds and components an edit sets to null, but not files or text", async () => {
+  // Arrange
+  const { channel, client } = await world(Permission.AttachFiles);
+  const sent = await channel.send({
+    content: "Scores",
+    embeds: [{ title: "Round one" }],
+    components: [
+      {
+        type: 1,
+        components: [{ type: 2, style: 1, label: "Next", custom_id: "next" }],
+      },
+    ],
+    files: [{ attachment: Buffer.from("1-0"), name: "scores.txt" }],
+  });
+  const edit = (body: object) =>
+    client.rest.patch(Routes.channelMessage(channel.id, sent.id), {
+      body,
+    }) as Promise<APIMessage>;
+
+  // Act
+  const embeds = await edit({ embeds: null });
+  const rest = await edit({
+    content: null,
+    components: null,
+    attachments: null,
+  });
+
+  // Assert
+  expect(embeds.edited_timestamp).toBeNull();
+  expect(embeds.embeds).toHaveLength(1);
+  expect(rest).toMatchObject({ content: "", attachments: [] });
+  expect(rest.embeds).toHaveLength(1);
+  expect(rest.components).toHaveLength(1);
+});
+
+it("refuses a body past the limits of its stickers, nonce or files", async () => {
+  // Arrange
+  const { discord, server, channel, client } = await world(
+    Permission.AttachFiles,
+  );
+  const owner = discord.owner(server);
+  const stickers = ["one", "two", "three", "four"].map(
+    (name) => owner.addSticker(name).id,
+  );
+  const sent = await channel.send("hi");
+  const big = Buffer.alloc(20 * 1024 * 1024 + 1);
+
+  // Act
+  const three = await channel.send({ stickers: stickers.slice(1) });
+  const refused = await refusals(
+    channel.send({ stickers }),
+    channel.send({ content: "hi", nonce: "n".repeat(26) }),
+    client.rest.post(Routes.channelMessages(channel.id), {
+      body: { content: "hi", attachments: [{ id: 0, filename: "a.txt" }] },
+    }),
+    sent.edit({ files: [{ attachment: big, name: "big.bin" }] }),
+  );
+
+  // Assert
+  expect(three.stickers.size).toBe(3);
+  expect(refused).toEqual([50035, 50035, 50035, 40005]);
+});
+
+it("holds an edit to a new message's rules", async () => {
+  // Arrange
+  const { channel, client } = await world();
+  const sent = await channel.send("hi");
+  const route = Routes.channelMessage(channel.id, sent.id);
+  const flags = MessageFlags.IsComponentsV2;
+  const media = (type: number, url: string) => ({ type, file: { url } });
+  const edit = (body: object) => client.rest.patch(route, { body });
+
+  // Act
+  const refused = await refusals(
+    edit({ content: "@here", allowed_mentions: { parse: ["here"] } }),
+    edit({
+      flags,
+      content: null,
+      components: [media(13, "attachment://missing.txt")],
+    }),
+    edit({
+      flags,
+      content: null,
+      components: [media(13, "https://example.com/a.txt")],
+    }),
+    edit({ flags, components: [{ type: 10, content: "Round one" }] }),
+  );
+
+  // Assert
+  expect(refused).toEqual(Array(4).fill(50035));
 });

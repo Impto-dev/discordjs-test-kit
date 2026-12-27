@@ -161,6 +161,27 @@ export async function runMessageScenarios(
     out.sendBlank = await post({ content: " \n " });
     out.editIntoNothing = await edit(plainId, { content: "" });
 
+    // An embed that shows nothing, a link that isn't one, and nulls in a list.
+    out.embedEmpty = await post({ embeds: [{ color: 5 }] });
+    out.embedBadUrl = await post({ embeds: [{ title: "x", url: "nope" }] });
+    out.embedBadImage = await post({
+      embeds: [{ title: "x", image: { url: "nope" } }],
+    });
+    out.embedNull = await post({ embeds: [null] });
+    out.componentNull = await post({ content: "x", components: [null] });
+    out.attachmentNull = await post({ content: "x", attachments: [null] });
+
+    // In an edit, null leaves the embeds and takes the text away.
+    const embedded = messageOf(
+      await post({ content: "x", embeds: [{ title: " x " }] }),
+    ).id!;
+    const nulled = messageOf(await edit(embedded, { embeds: null }));
+    out.editEmbedsNullKeeps = value(nulled.embeds?.[0]?.title === "x");
+    out.editEmbedsNullEdits = value(nulled.edited_timestamp != null);
+    out.editContentNull = value(
+      messageOf(await edit(embedded, { content: null })).content === "",
+    );
+
     // Files: an edit replaces them, or drops the ones it doesn't list.
     out.sendFile = await post(
       { attachments: [{ id: 0, description: "contract" }] },
@@ -191,7 +212,7 @@ export async function runMessageScenarios(
       for (const { filename, content_type: type } of messageOf(
         await post({}, names.slice(i, i + 10)),
       ).attachments ?? [])
-        if (type !== CONTENT_TYPES.get(filename.split(".").at(-1)!))
+        if ((type ?? "") !== CONTENT_TYPES.get(filename.split(".").at(-1)!))
           wrong.push(`${filename}: ${type}`);
     if (wrong.length)
       console.log(`File types that differ: ${wrong.join(", ")}`);

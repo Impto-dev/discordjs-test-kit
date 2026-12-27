@@ -223,7 +223,16 @@ it("refuses a reply to another channel's message", async () => {
   });
 
   // Assert
-  expect(await refusal(reply)).toBe(50035);
+  await expect(reply).rejects.toMatchObject({
+    code: 50035,
+    rawError: {
+      errors: {
+        message_reference: {
+          _errors: [{ code: "REPLIES_CANNOT_REFERENCE_OTHER_CHANNEL" }],
+        },
+      },
+    },
+  });
 });
 
 it("refuses to answer or forward a message Discord wrote, such as a poll's result", async () => {
@@ -242,4 +251,27 @@ it("refuses to answer or forward a message Discord wrote, such as a poll's resul
   expect(result.type).toBe(MessageType.PollResult);
   expect(reply).toBe(50035);
   expect(forward).toBe(50035);
+});
+
+it("forwards a file with the description and spoiler an edit gave it", async () => {
+  // Arrange
+  const { client, source, target } = await world();
+  const sent = await source.send({
+    files: [
+      { attachment: Buffer.from("x"), name: "map.txt", description: "First" },
+    ],
+  });
+  const [map] = [...sent.attachments.values()];
+  await client.rest.patch(Routes.channelMessage(source.id, sent.id), {
+    body: {
+      attachments: [{ id: map!.id, description: "Second", is_spoiler: true }],
+    },
+  });
+
+  // Act
+  const forward = await sent.forward(target);
+
+  // Assert
+  const [copy] = [...forward.messageSnapshots.first()!.attachments!.values()];
+  expect([copy!.description, copy!.spoiler]).toEqual(["Second", true]);
 });

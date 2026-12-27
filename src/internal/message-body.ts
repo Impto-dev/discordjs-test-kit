@@ -5,6 +5,7 @@ import {
   MessageFlags,
   type APIAllowedMentions,
   type APIChannel,
+  type APIEmbed,
   type APIMessage,
   type RESTPostAPIChannelMessageJSONBody,
   type RESTPostAPIWebhookWithTokenJSONBody,
@@ -16,7 +17,12 @@ import {
   type AttachmentEntry,
   type MessageFile,
 } from "./attachments.js";
-import { formError, messageProblems, type Problem } from "./limits.js";
+import {
+  formError,
+  messageProblems,
+  nullProblems,
+  type Problem,
+} from "./limits.js";
 import type { DiscordMock } from "./mock.js";
 import { computePermissions, Permission } from "./payloads.js";
 import { pingsOf, textDisplaysIn } from "./pings.js";
@@ -25,6 +31,7 @@ import { referenceOf } from "./references.js";
 import { respond, type RestResponse, type Upload } from "./rest.js";
 import { STANDARD_STICKERS } from "./standard-stickers.js";
 import type { MessageInput } from "./state.js";
+import { addMentionedToPrivateThread } from "./threads.js";
 
 // The body of every request that writes a message, read in one place: each field is modelled, left out
 // where Discord leaves it out, or a Gap. A field dropped in silence lets a test pass on a message
@@ -118,12 +125,15 @@ const isSet = (value: unknown) =>
   value !== "" &&
   !(Array.isArray(value) && value.length === 0);
 
-/** `raw` with what Discord ignores taken out, and the Gap when it asks for something not modelled. */
+/**
+ * `raw` with what Discord ignores taken out, and its embeds' text trimmed. `refused` is the Gap when it
+ * asks for something not modelled, or the error for a null in a list.
+ */
 function read(
   { rest }: DiscordMock,
   raw: unknown,
   { reads, ignores }: Reading,
-): { body: Body; gap?: RestResponse } {
+): { body: Body; refused?: RestResponse } {
   const body = Object.fromEntries(
     Object.entries(raw ?? {}).filter(
       ([field]) => !ignores.includes(field as Field),
@@ -133,13 +143,33 @@ function read(
     ([field, value]) =>
       isSet(value) && ![...EVERYWHERE, ...reads].includes(field as Field),
   );
-  if (other) return { body, gap: rest.gap(`a message's ${other[0]}`) };
+  if (other) return { body, refused: rest.gap(`a message's ${other[0]}`) };
+  const refused = formError(nullProblems(body));
+  if (refused) return { body, refused };
   if (
     (body.flags ?? 0) & MessageFlags.IsVoiceMessage ||
     body.attachments?.some((a) => a.waveform || a.duration_secs)
   )
-    return { body, gap: rest.gap("a voice message") };
+    return { body, refused: rest.gap("a voice message") };
+  if (body.embeds) body.embeds = body.embeds.map(trimmed);
   return { body };
+}
+
+/** `embed` as Discord keeps it, without the spaces around its text. */
+function trimmed(embed: APIEmbed): APIEmbed {
+  const copy = structuredClone(embed);
+  const trim = <K extends string>(
+    part: { [key in K]?: string | null } | null | undefined,
+    ...keys: K[]
+  ) => {
+    for (const key of keys)
+      if (typeof part?.[key] === "string") part[key] = part[key].trim();
+  };
+  trim(copy, "title", "description");
+  trim(copy.footer, "text");
+  trim(copy.author, "name");
+  copy.fields?.forEach((field) => trim(field, "name", "value"));
+  return copy;
 }
 
 /** A new message a request asks for. */
@@ -169,8 +199,8 @@ export function newMessage(
   { route, channel, senderId, files: uploads, ...request }: Posting,
 ): Posted {
   const { state } = mock;
-  const { body, gap } = read(mock, request.body, NEW[route]);
-  if (gap) return { answer: gap };
+  const { body, refused } = read(mock, request.body, NEW[route]);
+  if (refused) return { answer: refused };
   const content = (body.content ?? "").trim();
   const embeds = body.embeds ?? [];
   const components = body.components ?? [];
@@ -283,6 +313,7 @@ export function newMessage(
           at: Date.now(),
         });
       mock.gateway.dispatchMessage("MESSAGE_CREATE", message, nonce);
+      addMentionedToPrivateThread(mock, message);
       return message;
     },
   };
@@ -312,8 +343,8 @@ export function messageEdit(
   { route, message, senderId, files: uploads, ...request }: Editing,
 ): Edited {
   const { state, rest } = mock;
-  const { body, gap } = read(mock, request.body, EDIT[route]);
-  if (gap) return { answer: gap };
+  const { body, refused } = read(mock, request.body, EDIT[route]);
+  if (refused) return { answer: refused };
   if (message.message_snapshots)
     return {
       answer: respond.error(
@@ -331,16 +362,16 @@ export function messageEdit(
       ),
     };
   const channel = state.requireChannel(message.channel_id);
-  /** Whether it touches more than flags and pings: only that counts as an edit in the app. */
+  /**
+   * Whether it touches more than flags and pings: only that counts as an edit in the app. A null
+   * `embeds` leaves them alone, and a null `components` too, though that one counts.
+   */
   const rewrites =
     uploads.length > 0 ||
-    [
-      body.content,
-      body.embeds,
-      body.components,
-      body.attachments,
-      body.poll,
-    ].some((value) => value !== undefined);
+    body.embeds != null ||
+    [body.content, body.components, body.attachments, body.poll].some(
+      (value) => value !== undefined,
+    );
   // "Other users can only edit `flags` and only if they have the `MANAGE_MESSAGES` permission"
   // (resources/message#edit-message).
   if (route === "channel" && message.author.id !== state.bot.id) {
@@ -387,10 +418,10 @@ export function messageEdit(
     if (denied) return { answer: denied };
   }
   // Files stay unless the edit says otherwise. With `attachments`, the ones it lists stay and the
-  // uploads join them; without it, uploads take the place of what was there.
+  // uploads join them, and null lists none; without it, uploads take the place of what was there.
   const parts = state.parts.get(message.id)!;
   const { files, problems } =
-    body.attachments != null || uploads.length
+    body.attachments !== undefined || uploads.length
       ? filesOf(
           uploads,
           body.attachments ?? [],
@@ -402,11 +433,8 @@ export function messageEdit(
       body.content === undefined
         ? message.content
         : (body.content ?? "").trim(),
-    embeds: body.embeds === undefined ? parts.embeds : (body.embeds ?? []),
-    components:
-      body.components === undefined
-        ? (message.components ?? [])
-        : (body.components ?? []),
+    embeds: body.embeds ?? parts.embeds,
+    components: body.components ?? message.components ?? [],
     files: files ?? parts.files,
     stickers: message.sticker_items ?? [],
     poll: body.poll ?? message.poll,
@@ -438,31 +466,31 @@ export function messageEdit(
     apply: () => {
       const texts = textsOf(now.content, now.components);
       const wrote = textsOf(message.content, message.components ?? []);
+      const rewritten = texts.join("\n") !== wrote.join("\n");
       const updated = state.updateMessage(channel.id, message.id, {
         flags,
         ...(body.content === undefined ? {} : { content: now.content }),
-        ...(body.embeds === undefined ? {} : { embeds: now.embeds }),
-        ...(body.components === undefined
-          ? {}
-          : { components: now.components }),
+        ...(body.embeds ? { embeds: now.embeds } : {}),
+        ...(body.components ? { components: now.components } : {}),
         ...(files ? { files } : {}),
         ...(body.poll ? { poll: pollFrom(body.poll) } : {}),
         // New text is read for pings again, by this edit's `allowed_mentions` or, without one, the
         // default. The same text again changes nothing, whatever `allowed_mentions` says.
-        ...(texts.join("\n") === wrote.join("\n")
-          ? {}
-          : pingsOf(state, {
+        ...(rewritten
+          ? pingsOf(state, {
               channel,
               authorId: senderId,
               texts,
               allowed: body.allowed_mentions,
               byDefault: pingedByDefault(route),
               repliedTo: message.referenced_message?.author,
-            })),
+            })
+          : {}),
         ...(rewrites ? {} : { edited_timestamp: message.edited_timestamp }),
       });
       if (uploads.length || Object.keys(body).length)
         mock.gateway.dispatchMessage("MESSAGE_UPDATE", updated);
+      if (rewritten) addMentionedToPrivateThread(mock, updated);
       return updated;
     },
   };
@@ -497,6 +525,9 @@ function filesOf(
 ): { files: MessageFile[]; problems: Problem[] } {
   const problems: Problem[] = [];
   const unlisted = new Set(uploads);
+  // Without the upload's own type, which Discord doesn't go by.
+  const stored = ({ name, data }: Upload, entry?: AttachmentEntry) =>
+    messageFile({ name, data }, entry);
   const files = entries.flatMap((entry, i) => {
     const at = ["attachments", i];
     if (entry.id == null) {
@@ -515,7 +546,7 @@ function filesOf(
     const upload = uploads.find((u) => u.part === `files[${entry.id}]`);
     if (upload) {
       unlisted.delete(upload);
-      return [messageFile(upload, entry)];
+      return [stored(upload, entry)];
     }
     const file = kept.find((f) => f.attachment.id === String(entry.id));
     if (!file) {
@@ -534,7 +565,7 @@ function filesOf(
       });
     return [redescribed(file, entry)];
   });
-  for (const upload of unlisted) files.push(messageFile(upload));
+  for (const upload of unlisted) files.push(stored(upload));
   if (files.length > 10)
     problems.push({
       path: ["attachments"],

@@ -430,6 +430,8 @@ export function registerWebhookRoutes(
         );
       const updated = state.updateMessage(channel.id, message.id, {
         flags: (message.flags ?? 0) | MessageFlags.Crossposted,
+        // As for an edit of its flags alone (inferred).
+        edited_timestamp: message.edited_timestamp,
       });
       gateway.dispatchMessage("MESSAGE_UPDATE", updated);
       for (const follower of state.webhooks.values()) {

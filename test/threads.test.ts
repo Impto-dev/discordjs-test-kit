@@ -248,6 +248,59 @@ it("adds a member a private thread's message mentions once edited, but not one i
   expect(await members()).toEqual([client.user!.id, alice.id]);
 });
 
+it("adds a member someone in a private thread mentions, or a public answer to a command does", async () => {
+  // Arrange
+  const discord = await createDiscord();
+  const server = discord.guild("help");
+  const general = discord.textChannel(server, "general");
+  const [alice, bob, carol, dave, erin] = [
+    "alice",
+    "bob",
+    "carol",
+    "dave",
+    "erin",
+  ].map((name) => discord.member(server, name));
+  const bot = new Client({
+    intents: [GatewayIntentBits.Guilds],
+    ...discord.clientOptions,
+  });
+  bot.on(Events.InteractionCreate, (interaction) => {
+    if (interaction.isChatInputCommand())
+      void interaction.reply(`Over to <@${carol!.id}>`).then(() =>
+        interaction.followUp({
+          content: `<@${erin!.id}> is away`,
+          flags: MessageFlags.Ephemeral,
+        }),
+      );
+  });
+  await discord.start(bot, {
+    commands: [{ name: "escalate", description: "Calls someone else" }],
+    permissions:
+      Permission.CreatePrivateThreads | Permission.SendMessagesInThreads,
+  });
+  const channel = bot.channels.cache.get(general.id) as TextChannel;
+  const created = await channel.threads.create({
+    name: "ticket",
+    type: ChannelType.PrivateThread,
+  });
+  const ticket = await discord.waitForThread(general, "ticket");
+  await created.members.add(alice!.id);
+
+  // Act
+  const asked = alice!.post(ticket, { content: `<@${bob!.id}> can you look?` });
+  alice!.editMessage(asked, `<@${dave!.id}> can you look?`);
+  await bob!.runCommand(ticket, "escalate");
+  await discord.waitForMessage(ticket, "is away");
+
+  // Assert
+  expect(bob!.post(ticket, { content: "Looking" }).content).toBe("Looking");
+  expect(carol!.post(ticket, { content: "Here" }).content).toBe("Here");
+  expect(dave!.post(ticket, { content: "Me too" }).content).toBe("Me too");
+  expect(() => erin!.post(ticket, { content: "Hi" })).toThrow(
+    "erin isn't in the private thread",
+  );
+});
+
 it("refuses a thread name over 100 characters, which discord.js sends as is", async () => {
   const { general, channel, alice } = await startInText(
     SEND | Permission.CreatePublicThreads,

@@ -107,7 +107,10 @@ const realSetImmediate = globalThis.setImmediate;
 export interface FileUpload {
   name: string;
   data: Uint8Array;
-  /** Discord goes by the name's extension; this is for a name that doesn't say. */
+  /**
+   * What Discord calls it, for an extension the kit doesn't know. Discord goes by the extension, so a
+   * name without one has no type.
+   */
   contentType?: string | undefined;
 }
 
@@ -1145,6 +1148,7 @@ export class DiscordMock {
       }),
     });
     this.gateway.dispatchMessage("MESSAGE_UPDATE", updated);
+    addMentionedToPrivateThread(this, updated);
     return updated;
   }
 
@@ -1188,6 +1192,7 @@ export class DiscordMock {
         }),
       });
       this.gateway.dispatchMessage("MESSAGE_CREATE", message);
+      addMentionedToPrivateThread(this, message);
       return message;
     };
     const guildId = "guild_id" in channel ? channel.guild_id : undefined;
@@ -2666,9 +2671,7 @@ export class DiscordMock {
             GatewayIntentBits.Guilds,
           );
         }
-        const message = post();
-        addMentionedToPrivateThread(this, channel, message.mentions);
-        return respond.json({ ...message, ...nonce });
+        return respond.json({ ...post(), ...nonce });
       }),
     );
 
@@ -2714,14 +2717,7 @@ export class DiscordMock {
           body: req.body,
           files: req.files,
         });
-        if (answer) return answer;
-        const edited = apply();
-        addMentionedToPrivateThread(
-          this,
-          state.requireChannel(edited.channel_id),
-          edited.mentions,
-        );
-        return respond.json(edited);
+        return answer ?? respond.json(apply());
       }),
     );
 
