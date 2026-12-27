@@ -508,9 +508,8 @@ export class DiscordState extends EventEmitter<{
       member_count: 1,
       total_message_sent: 0,
       flags: 0 as ChannelFlags,
-      ...(parent.type === ChannelType.GuildForum
-        ? { applied_tags: input.appliedTags ?? [] }
-        : {}),
+      // Left out of a post without tags (contract run 52033176819).
+      ...(input.appliedTags?.length ? { applied_tags: input.appliedTags } : {}),
       thread_metadata: {
         archived: !!input.archived,
         // docs.discord.food/resources/channel#start-thread-from-message: default 4320.
@@ -760,8 +759,9 @@ export class DiscordState extends EventEmitter<{
         : {}),
     };
     this.messages.get(channel.id)!.push(message);
-    // docs.discord.food/topics/threads: message_count and total_message_sent count MESSAGE_CREATEs.
-    if ("thread_metadata" in channel) {
+    // docs.discord.food/topics/threads: message_count and total_message_sent count MESSAGE_CREATEs,
+    // though not a forum post's first message, which has the thread's id (contract run 52033176819).
+    if ("thread_metadata" in channel && message.id !== channel.id) {
       const counts = channel as {
         message_count?: number;
         total_message_sent?: number;

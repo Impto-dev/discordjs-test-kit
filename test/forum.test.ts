@@ -65,6 +65,24 @@ it("opens a tagged post for the bot, with its first message", async () => {
   mock.assertNoUnhandledRequests();
 });
 
+it("doesn't count a post's first message, as Discord doesn't", async () => {
+  // Arrange
+  const { alice, cached } = await start([]);
+  const { id } = await cached.threads.create({
+    name: "Crash on start",
+    message: { content: "Steps to reproduce" },
+  });
+  mock.as(alice).sendMessage(mock.state.requireChannel(id), "Same here");
+
+  // Act
+  const post = (await client.channels.fetch(id, {
+    force: true,
+  })) as ThreadChannel;
+
+  // Assert
+  expect([post.messageCount, post.totalMessageSent]).toEqual([1, 1]);
+});
+
 it("marks a member's post solved, as AnswerOverflow does, which needs Manage Threads", async () => {
   const { forum, alice, cached } = await start(["Bug", "Solved"]);
   const [bug, solved] = cached.availableTags;
