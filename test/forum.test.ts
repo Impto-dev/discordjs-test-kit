@@ -65,6 +65,21 @@ it("opens a tagged post for the bot, with its first message", async () => {
   mock.assertNoUnhandledRequests();
 });
 
+it("gives a post the slowmode the bot asks for", async () => {
+  // Arrange
+  const { cached } = await start([]);
+
+  // Act
+  const post = await cached.threads.create({
+    name: "Crash on start",
+    message: { content: "Steps to reproduce" },
+    rateLimitPerUser: 30,
+  });
+
+  // Assert
+  expect(post.rateLimitPerUser).toBe(30);
+});
+
 it("doesn't count a post's first message, as Discord doesn't", async () => {
   // Arrange
   const { alice, cached } = await start([]);

@@ -385,6 +385,8 @@ export function registerThreadRoutes(
       name: body.name as string,
       ownerId: bot,
       autoArchiveDuration: body.auto_archive_duration as number | undefined,
+      rateLimitPerUser:
+        (body.rate_limit_per_user as number | null | undefined) ?? undefined,
       appliedTags: tags,
     });
     announceCreate(thread);
