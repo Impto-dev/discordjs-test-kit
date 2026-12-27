@@ -1,5 +1,53 @@
 # Changelog
 
+## Unreleased
+
+The kit keeps what a bot puts on a message. It used to drop files, stickers, pings, nonces, text to speech and forwards, and answer as if they had been sent. Most of what it answers now was checked against a real Discord server.
+
+### May fail tests that passed
+
+These bots work in the kit but not on Discord, so their tests now fail:
+
+- Sending a file takes Attach Files (50013), in an edit too. If your bot's invite grants it, add `Permission.AttachFiles` to the `permissions` of `discord.start`.
+- A message with nothing in it, or only spaces, is refused (50006) by every call that sends or edits one.
+- A sticker that is neither the server's nor one of Discord's own is refused (50081).
+- Replying without Read Message History is refused with 160002, not 50013.
+- Moving a role above the bot's is refused with status 400, not 403. The code is still 50013.
+
+A test also fails now when the bot sends a field the kit doesn't model, such as a `sharedClientTheme` or the bot's own server banner. The failure names it: `unhandled requests: a message's shared_client_theme`. [What's missing](site/src/content/docs/reference/missing.md) lists these fields.
+
+What a bot or a test reads can differ from before:
+
+- Messages say whom they ping: `mentions`, `mention_everyone` and `mention_roles` were empty on the bot's messages, unless it was a reply. `allowedMentions` counts, and pinging @everyone, or a role that isn't mentionable, takes Mention Everyone. In a member's post, `mentions` no longer has a user named in code or one outside the server.
+- `discord.messages(channel)` is what everyone in the channel sees. A reply only one member can see is no longer in it: `runCommand` and `click` resolve with it, and `waitForMessage` finds it.
+- Text loses the spaces around it.
+- An attachment has the name and type Discord gives it: spaces in the name become `_`, and a text file is `text/plain; charset=utf-8`.
+- A role the bot creates takes position 1 and the others keep theirs, where they used to move up by one. Of two roles on one position, the older ranks higher.
+- The bot's own role edits and moves are in the audit log.
+- Suppressing a message's embeds leaves its `editedTimestamp` alone.
+- A forum post's `messageCount` leaves out its first message.
+- `interaction.attachmentSizeLimit` is 20 MiB, not 10.
+- `client.user.setAvatar()` with a broken picture takes the avatar away. It used to set it.
+- A person's `post` with a field people can't send, such as `embeds`, throws. It used to drop the field.
+- A member who left the server can't create an invite.
+
+### Added
+
+- Files and `allowedMentions`, on every message a bot writes: in a channel, a thread, a DM or a forum post, through a webhook, or answering an interaction. Files keep their descriptions and spoilers, embeds and components can show them by `attachment://`, and a test can download them from their `url`.
+- Stickers, in channels, threads, DMs and forum posts.
+- `message.forward()`, and a nonce with `enforceNonce`: sent twice, the second answer is the first message.
+- Text to speech, a webhook message's own `avatarURL`, and a poll sent through a webhook.
+- Roles, changed by a moderator in the Discord app: `mod.giveRole(alice, vip)`, `mod.removeRole(alice, vip)`, `mod.editRole(vip, { name, permissions, mentionable })` and `owner.moveRole(vip, { above: "bot" })`.
+- `discord.waitForRole(server, name)`: a handle for a role the bot creates.
+- Servers that make new members accept their rules: `discord.member(server, "Alice", { acceptedRules: false })` joins with `pending` true, and `alice.acceptRules()` makes it false.
+- Another bot's embeds: `discord.member(server, "Status", { bot: true }).post(channel, { embeds })`.
+- The app's icon: `client.application.edit({ icon })`. It becomes the bot's avatar too, as on Discord.
+
+### Fixed
+
+- A forum post keeps the slowmode the bot gives it (`rateLimitPerUser`).
+- A member mentioned in an edit is added to a private thread, as one mentioned in a new message is.
+
 ## 0.7.2
 
 These changes make the kit answer the way Discord does, checked against a real Discord server.
