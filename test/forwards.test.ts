@@ -1,6 +1,7 @@
 import { once } from "node:events";
 import {
   ActionRowBuilder,
+  AttachmentFlags,
   ButtonBuilder,
   ButtonStyle,
   Client,
@@ -273,5 +274,6 @@ it("forwards a file with the description and spoiler an edit gave it", async () 
 
   // Assert
   const [copy] = [...forward.messageSnapshots.first()!.attachments!.values()];
-  expect([copy!.description, copy!.spoiler]).toEqual(["Second", true]);
+  expect(copy!.description).toBe("Second");
+  expect(copy!.flags.has(AttachmentFlags.IsSpoiler)).toBe(true);
 });
