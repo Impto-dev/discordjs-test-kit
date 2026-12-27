@@ -22,6 +22,7 @@ import {
   type APIChannel,
   type APIAutoPopulatedSelectMenuComponent,
   type APIButtonComponent,
+  type APIGuildMember,
   type APIComponentInLabel,
   type APIMessage,
   type APIMessageComponent,
@@ -70,6 +71,7 @@ import {
   type RestHandler,
   type RestRequest,
 } from "./rest.js";
+import { outranks } from "./roles.js";
 import { runnable, wall } from "./runnable-clock.js";
 import { registerScheduledEventRoutes } from "./scheduled-events.js";
 import { snowflake } from "./snowflake.js";
@@ -108,7 +110,7 @@ export interface FileUpload {
 }
 
 /** `bits` as the permission names a test author knows, e.g. "ManageGuild, BanMembers". */
-function permissionNames(bits: bigint) {
+export function permissionNames(bits: bigint) {
   const names = Object.entries(Permission)
     .filter(([, bit]) => bit !== 0n && (bits & bit) === bit)
     .map(([name]) => name);
@@ -602,10 +604,21 @@ export class DiscordMock {
         `discordjs-test-kit: ${user.username} isn't a member of ${guild.name}`,
       );
     member.nick = nick;
+    this.announceMember(guild, member);
+  }
+
+  /**
+   * GUILD_MEMBER_UPDATE, with no deaf or mute, unlike REST's member (seen in the contract run). The
+   * bot's own reaches it without GUILD_MEMBERS: the contract run got one, on the Guilds intent alone,
+   * when the bot changed its nickname.
+   */
+  announceMember(guild: GuildRecord, member: APIGuildMember) {
     this.gateway.dispatch(
       GatewayDispatchEvents.GuildMemberUpdate,
-      { ...member, guild_id: guild.id },
-      GatewayIntentBits.GuildMembers,
+      { ...member, deaf: undefined, mute: undefined, guild_id: guild.id },
+      member.user.id === this.state.bot.id
+        ? GatewayIntentBits.Guilds
+        : GatewayIntentBits.GuildMembers,
     );
   }
 
@@ -619,12 +632,7 @@ export class DiscordMock {
     user.global_name = name;
     for (const guild of this.state.guilds.values()) {
       const member = guild.members.get(user.id);
-      if (member)
-        this.gateway.dispatch(
-          GatewayDispatchEvents.GuildMemberUpdate,
-          { ...member, guild_id: guild.id },
-          GatewayIntentBits.GuildMembers,
-        );
+      if (member) this.announceMember(guild, member);
     }
   }
 
@@ -683,18 +691,9 @@ export class DiscordMock {
   ) {
     const needed =
       action === "kick" ? Permission.KickMembers : Permission.BanMembers;
-    const highest = (id: string) =>
-      Math.max(
-        0,
-        ...(guild.members.get(id)?.roles ?? []).map(
-          (r) => guild.roles.get(r)?.position ?? 0,
-        ),
-      );
     const allowed =
       (computePermissions(this.state, guild, executor.id) & needed) !== 0n &&
-      target.id !== guild.ownerId &&
-      (executor.id === guild.ownerId ||
-        highest(executor.id) > highest(target.id));
+      outranks(guild, executor.id, target.id);
     if (!allowed)
       throw new Error(
         `discordjs-test-kit: ${executor.username} can't ${action} ${target.username}: it needs ${action === "kick" ? "Kick" : "Ban"} Members and a higher role`,
@@ -760,11 +759,7 @@ export class DiscordMock {
   /** `user` gets the role: a bot already connected hears GUILD_MEMBER_UPDATE (GUILD_MEMBERS). */
   giveRole(guild: GuildRecord, user: APIUser, roleId: string) {
     this.state.assignRole(guild.id, user.id, roleId);
-    this.gateway.dispatch(
-      GatewayDispatchEvents.GuildMemberUpdate,
-      { ...guild.members.get(user.id)!, guild_id: guild.id },
-      GatewayIntentBits.GuildMembers,
-    );
+    this.announceMember(guild, guild.members.get(user.id)!);
   }
 
   /** What the bot's invite link grants, by every grantBot so far: guilds built later get it too. */

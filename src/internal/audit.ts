@@ -22,6 +22,16 @@ export function reasonOf(req: RestRequest): string | undefined {
   return typeof header === "string" ? decodeURIComponent(header) : undefined;
 }
 
+/** One changed field, as an entry's `changes` has it. */
+export const change = (key: string, oldValue: unknown, newValue: unknown) =>
+  ({
+    key,
+    // "If old_value isn't included, it indicated that the property was previously null", and a
+    // missing new_value means it was reset to null.
+    ...(oldValue === null ? {} : { old_value: oldValue }),
+    ...(newValue === null ? {} : { new_value: newValue }),
+  }) as APIAuditLogChange;
+
 export function recordAudit(
   mock: DiscordMock,
   guild: GuildRecord,

@@ -3,14 +3,13 @@ import {
   ChannelType,
   GatewayDispatchEvents,
   GatewayIntentBits,
-  type APIAuditLogChange,
   type APIBan,
   type APIGuildMember,
   type APIRole,
   type APIUser,
   type RESTPutAPIGuildBanJSONBody,
 } from "discord-api-types/v10";
-import { reasonOf, recordAudit } from "./audit.js";
+import { change, reasonOf, recordAudit } from "./audit.js";
 import type { DiscordMock } from "./mock.js";
 import { computePermissions, Permission } from "./payloads.js";
 import {
@@ -19,6 +18,18 @@ import {
   type RestRequest,
   type RestResponse,
 } from "./rest.js";
+import {
+  announceRole,
+  canReach,
+  compareRoles,
+  editRole,
+  highestRole,
+  orderRoles,
+  outranks,
+  rankedRoles,
+  roleDiff,
+  setMemberRole,
+} from "./roles.js";
 import { snowflake } from "./snowflake.js";
 import type { GuildRecord } from "./state.js";
 import { setVoiceState, voiceStateOf } from "./voice.js";
@@ -41,7 +52,7 @@ export function registerMemberRoutes(
   mock: DiscordMock,
   authed: (handler: RestHandler) => RestHandler,
 ) {
-  const { rest, state, gateway } = mock;
+  const { rest, state } = mock;
   const bot = state.bot.id;
 
   const guildOf = (req: RestRequest) => state.guilds.get(req.params.guildId!);
@@ -49,29 +60,10 @@ export function registerMemberRoutes(
     req.params.userId === "@me" ? bot : req.params.userId!;
   const botHas = (guild: GuildRecord, needed: bigint) =>
     (computePermissions(state, guild, bot) & needed) === needed;
-  const highest = (guild: GuildRecord, userId: string) =>
-    Math.max(
-      0,
-      ...(guild.members.get(userId)?.roles ?? []).map(
-        (id) => guild.roles.get(id)?.position ?? 0,
-      ),
-    );
   // "A bot can only kick, ban, and edit nicknames for users whose highest role is lower than the
-  // bot's highest role." Nobody acts on the owner (discord.js GuildMember.manageable).
-  const outranks = (guild: GuildRecord, targetId: string) =>
-    targetId !== guild.ownerId &&
-    (guild.ownerId === bot || highest(guild, bot) > highest(guild, targetId));
-  // The bot's own member update reaches it without GUILD_MEMBERS: the contract run got one, on
-  // the Guilds intent alone, when the bot changed its nickname.
-  // Guild Member Update has no deaf or mute (seen in the contract run), unlike REST's member.
-  const announceUpdate = (guild: GuildRecord, member: APIGuildMember) =>
-    gateway.dispatch(
-      GatewayDispatchEvents.GuildMemberUpdate,
-      { ...member, deaf: undefined, mute: undefined, guild_id: guild.id },
-      member.user.id === bot
-        ? GatewayIntentBits.Guilds
-        : GatewayIntentBits.GuildMembers,
-    );
+  // bot's highest role."
+  const above = (guild: GuildRecord, targetId: string) =>
+    outranks(guild, bot, targetId);
 
   // docs.discord.food/resources/guild#leave-guild: 204. An owner can't leave without handing the
   // guild over; what Discord answers then is unchecked, so it's a Gap.
@@ -176,7 +168,7 @@ export function registerMemberRoutes(
           req.params.userId === "@me"
             ? botHas(guild, Permission.ChangeNickname)
             : botHas(guild, Permission.ManageNicknames) &&
-              (self || outranks(guild, userId));
+              (self || above(guild, userId));
         if (!allowed) return respond.missingPermissions();
       }
       if ("roles" in body) {
@@ -189,9 +181,7 @@ export function registerMemberRoutes(
         ];
         if (
           !botHas(guild, Permission.ManageRoles) ||
-          changed.some(
-            (id) => guild.roles.get(id)!.position >= highest(guild, bot),
-          )
+          changed.some((id) => !canReach(guild, bot, guild.roles.get(id)!))
         )
           return respond.missingPermissions();
       }
@@ -204,7 +194,7 @@ export function registerMemberRoutes(
           0n;
         if (
           !botHas(guild, Permission.ModerateMembers) ||
-          !outranks(guild, userId) ||
+          !above(guild, userId) ||
           isAdmin
         )
           return respond.missingPermissions();
@@ -288,7 +278,7 @@ export function registerMemberRoutes(
           changes: roleChanges,
           reason,
         });
-      announceUpdate(guild, member);
+      mock.announceMember(guild, member);
       return respond.json(member);
     }),
   );
@@ -338,7 +328,7 @@ export function registerMemberRoutes(
           reason: reasonOf(req),
         });
       member.nick = nick;
-      announceUpdate(guild, member);
+      mock.announceMember(guild, member);
       return respond.json(member);
     }),
   );
@@ -351,25 +341,12 @@ export function registerMemberRoutes(
       if (!member) return unknownMember();
       const role = guild.roles.get(req.params.roleId!);
       if (!role) return unknownRole();
-      if (
-        !botHas(guild, Permission.ManageRoles) ||
-        role.position >= highest(guild, bot)
-      )
+      if (!botHas(guild, Permission.ManageRoles) || !canReach(guild, bot, role))
         return respond.missingPermissions();
-      const had = member.roles.includes(role.id);
-      if (add && !had) member.roles.push(role.id);
-      if (!add && had)
-        member.roles = member.roles.filter((id) => id !== role.id);
-      if (add !== had) {
-        announceUpdate(guild, member);
-        recordAudit(mock, guild, {
-          action_type: AuditLogEvent.MemberRoleUpdate,
-          user_id: bot,
-          target_id: member.user.id,
-          changes: roleDiff(guild, add ? [] : [role.id], add ? [role.id] : []),
-          reason: reasonOf(req),
-        });
-      }
+      setMemberRole(mock, guild, member, role, add, {
+        id: bot,
+        reason: reasonOf(req),
+      });
       return respond.noContent();
     });
   rest.route(
@@ -391,7 +368,7 @@ export function registerMemberRoutes(
       if (!guild) return unknownGuild();
       const userId = req.params.userId!;
       if (!guild.members.has(userId)) return unknownMember();
-      if (!botHas(guild, Permission.KickMembers) || !outranks(guild, userId))
+      if (!botHas(guild, Permission.KickMembers) || !above(guild, userId))
         return respond.missingPermissions();
       kickMember(mock, guild, state.requireUser(userId), bot, reasonOf(req));
       return respond.noContent();
@@ -409,7 +386,7 @@ export function registerMemberRoutes(
       if (!user) return respond.error(404, 10013, "Unknown User");
       if (
         !botHas(guild, Permission.BanMembers) ||
-        (guild.members.has(userId) && !outranks(guild, userId))
+        (guild.members.has(userId) && !above(guild, userId))
       )
         return respond.missingPermissions();
       // docs.discord.food Create Guild Ban: `delete_message_seconds` "0-604800, default 0" deletes
@@ -477,7 +454,7 @@ export function registerMemberRoutes(
           !user ||
           id === bot ||
           guild.bans.has(id) ||
-          (guild.members.has(id) && !outranks(guild, id))
+          (guild.members.has(id) && !above(guild, id))
         )
           failed.push(id);
         else {
@@ -534,16 +511,6 @@ export function registerMemberRoutes(
   const grantable = (guild: GuildRecord, permissions: unknown) =>
     permissions == null ||
     botHas(guild, BigInt(permissions as string | number));
-  const announceRole = (
-    guild: GuildRecord,
-    t: string,
-    payload: { role: APIRole } | { role_id: string },
-  ) =>
-    gateway.dispatch(
-      t,
-      { guild_id: guild.id, ...payload },
-      GatewayIntentBits.Guilds,
-    );
   const ROLE_FIELDS = ["name", "permissions", "colors", "hoist", "mentionable"];
 
   // docs.discord.food/resources/guild#list-guild-roles: every role. "User must be a member of the guild."
@@ -593,12 +560,12 @@ export function registerMemberRoutes(
   );
 
   // Modify Guild Role Positions (#modify-guild-role-positions): an array of { id, position },
-  // MANAGE_ROLES, answers every role, fires GUILD_ROLE_UPDATE for each role that moved. How
-  // Discord reorders the rest isn't documented: the mock sorts by the requested positions, the
-  // moved roles ahead on a tie, and renumbers from 1 (inferred). "A bot can only sort roles lower
-  // than its highest role" (Permission Hierarchy): moving a role at or above its own highest, or to
-  // a position above it, is refused like any role edit (50013, inferred). Moving a lower role onto
-  // the bot's own position is accepted (contract run 50176028324).
+  // MANAGE_ROLES, answers every role. The test guild, on 2026-12-26, sorted the roles by the position
+  // asked for, or the one they had, with the newest lowest on a tie, and numbered them from 1. "A bot
+  // can only sort roles lower than its highest role" (Permission Hierarchy): what counts is the order
+  // that comes out. A role put above the bot's is refused, with 50013 as a 400, while the bot's own
+  // may be asked anywhere that leaves it where it ranks: discord.js's setPosition sends every role.
+  // Roles above the bot's being held to the same is inferred.
   rest.route(
     "PATCH",
     "/guilds/:guildId/roles",
@@ -606,6 +573,8 @@ export function registerMemberRoutes(
       const guild = guildOf(req);
       if (!guild) return unknownGuild();
       if (!Array.isArray(req.body)) return respond.invalidFormBody();
+      if (!botHas(guild, Permission.ManageRoles))
+        return respond.missingPermissions();
       const moves = new Map<string, number>();
       for (const entry of req.body as {
         id?: string;
@@ -614,46 +583,36 @@ export function registerMemberRoutes(
         if (!entry.id || !guild.roles.has(entry.id)) return unknownRole();
         if (entry.position != null) moves.set(entry.id, entry.position);
       }
-      const top = highest(guild, bot);
-      const moved = [...moves].filter(
-        ([id, position]) => guild.roles.get(id)!.position !== position,
+      const wanted = ({ id, position }: APIRole) => ({
+        id,
+        position: moves.get(id) ?? position,
+      });
+      const before = rankedRoles(guild);
+      const after = before.toSorted((a, b) =>
+        compareRoles(wanted(a), wanted(b)),
       );
+      const top = highestRole(guild, bot);
+      const outOfReach = (roles: APIRole[]) =>
+        roles.slice(Math.max(0, roles.indexOf(top))).map((role) => role.id);
       if (
-        !botHas(guild, Permission.ManageRoles) ||
-        (guild.ownerId !== bot &&
-          moved.some(
-            ([id, position]) =>
-              guild.roles.get(id)!.position >= top || position > top,
-          ))
+        guild.ownerId !== bot &&
+        outOfReach(before).join() !== outOfReach(after).join()
       )
-        return respond.missingPermissions();
-      const before = new Map(
-        [...guild.roles.values()].map((r) => [r.id, r.position]),
+        return respond.error(400, 50013, "Missing Permissions");
+      const asked = after.filter(
+        (role) => wanted(role).position !== role.position,
       );
-      const ranked = [...guild.roles.values()]
-        .filter((r) => r.id !== guild.id)
-        .map((r) => ({
-          role: r,
-          // A role moved onto the bot's own position lands just below it, not above it as the
-          // (position, id) order would put a newer role (contract run 50176028324).
-          key:
-            moves.get(r.id) === top && guild.ownerId !== bot
-              ? top - 0.5
-              : (moves.get(r.id) ?? r.position),
-          mover: moves.has(r.id),
-        }))
-        .sort((a, b) => a.key - b.key || Number(a.mover) - Number(b.mover));
-      ranked.forEach(({ role }, index) => (role.position = index + 1));
-      for (const role of guild.roles.values())
-        if (before.get(role.id) !== role.position)
-          announceRole(guild, GatewayDispatchEvents.GuildRoleUpdate, { role });
+      orderRoles(mock, guild, after, asked, {
+        id: bot,
+        reason: reasonOf(req),
+      });
       return respond.json([...guild.roles.values()]);
     }),
   );
 
   // Create Guild Role: "All JSON params are optional"; name defaults to "new role", permissions to
-  // @everyone's. Fires GUILD_ROLE_CREATE. Where the new role sits isn't documented: the mock puts
-  // it at position 1, just above @everyone, as Discord's app shows new roles (checked nightly).
+  // @everyone's. Fires GUILD_ROLE_CREATE. The new role gets position 1 and the others keep theirs, so
+  // roles share a position until someone sorts them (test guild, 2026-12-26).
   rest.route(
     "POST",
     "/guilds/:guildId/roles",
@@ -668,8 +627,6 @@ export function registerMemberRoutes(
         !grantable(guild, body.permissions)
       )
         return respond.missingPermissions();
-      for (const role of guild.roles.values())
-        if (role.position >= 1) role.position++;
       const everyone = guild.roles.get(guild.id)!;
       const role: APIRole = {
         ...everyone,
@@ -680,7 +637,9 @@ export function registerMemberRoutes(
         position: 1,
       };
       guild.roles.set(role.id, role);
-      announceRole(guild, GatewayDispatchEvents.GuildRoleCreate, { role });
+      announceRole(mock, guild, GatewayDispatchEvents.GuildRoleCreate, {
+        role,
+      });
       return respond.json(role);
     }),
   );
@@ -700,16 +659,21 @@ export function registerMemberRoutes(
       if (other) return rest.gap(`modify role ${other}`);
       if (
         !botHas(guild, Permission.ManageRoles) ||
-        (guild.ownerId !== bot && role.position >= highest(guild, bot)) ||
+        !canReach(guild, bot, role) ||
         !grantable(guild, body.permissions)
       )
         return respond.missingPermissions();
-      Object.assign(role, body, {
-        ...(body.permissions == null
-          ? {}
-          : { permissions: String(body.permissions) }),
-      });
-      announceRole(guild, GatewayDispatchEvents.GuildRoleUpdate, { role });
+      const { permissions, ...changes } = body;
+      editRole(
+        mock,
+        guild,
+        role,
+        {
+          ...changes,
+          ...(permissions == null ? {} : { permissions: String(permissions) }),
+        },
+        { id: bot, reason: reasonOf(req) },
+      );
       return respond.json(role);
     }),
   );
@@ -726,15 +690,12 @@ export function registerMemberRoutes(
       if (!role) return unknownRole();
       if (role.id === guild.id)
         return respond.error(400, 50028, "Invalid Role");
-      if (
-        !botHas(guild, Permission.ManageRoles) ||
-        (guild.ownerId !== bot && role.position >= highest(guild, bot))
-      )
+      if (!botHas(guild, Permission.ManageRoles) || !canReach(guild, bot, role))
         return respond.missingPermissions();
       guild.roles.delete(role.id);
       for (const member of guild.members.values())
         member.roles = member.roles.filter((id) => id !== role.id);
-      announceRole(guild, GatewayDispatchEvents.GuildRoleDelete, {
+      announceRole(mock, guild, GatewayDispatchEvents.GuildRoleDelete, {
         role_id: role.id,
       });
       return respond.noContent();
@@ -770,11 +731,10 @@ export function registerMemberRoutes(
     if (!Number.isInteger(n) || n < 1 || n > 30)
       return respond.invalidFormBody();
     if (
-      include.some(
-        (id) =>
-          guild.ownerId !== bot &&
-          (guild.roles.get(id)?.position ?? 0) >= highest(guild, bot),
-      )
+      include.some((id) => {
+        const role = guild.roles.get(id);
+        return role && !canReach(guild, bot, role);
+      })
     )
       return rest.gap("pruning a role at or above the bot's");
     return run(guild, n, include);
@@ -825,29 +785,6 @@ export function registerMemberRoutes(
       );
     }),
   );
-}
-
-const change = (key: string, oldValue: unknown, newValue: unknown) =>
-  ({
-    key,
-    // "If old_value isn't included, it indicated that the property was previously null", and a
-    // missing new_value means it was reset to null.
-    ...(oldValue === null ? {} : { old_value: oldValue }),
-    ...(newValue === null ? {} : { new_value: newValue }),
-  }) as APIAuditLogChange;
-
-/** MEMBER_ROLE_UPDATE's changes: `$add` and `$remove`, each with partial roles (id and name). */
-function roleDiff(guild: GuildRecord, before: string[], after: string[]) {
-  const partial = (ids: string[]) =>
-    ids.map((id) => ({ id, name: guild.roles.get(id)?.name ?? "" }));
-  const added = after.filter((id) => !before.includes(id));
-  const removed = before.filter((id) => !after.includes(id));
-  return [
-    ...(added.length ? [{ key: "$add", new_value: partial(added) }] : []),
-    ...(removed.length
-      ? [{ key: "$remove", new_value: partial(removed) }]
-      : []),
-  ] as APIAuditLogChange[];
 }
 
 /** GUILD_BAN_ADD/REMOVE: GUILD_MODERATION, "only sent to bots with the BAN_MEMBERS or VIEW_AUDIT_LOG permission". */

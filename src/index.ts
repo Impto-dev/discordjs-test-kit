@@ -33,6 +33,12 @@ import { computePermissions, Permission } from "./internal/payloads.js";
 import { setPresence, type PresenceInput } from "./internal/presence.js";
 import type { RestResponse } from "./internal/rest.js";
 import {
+  highestRole,
+  moderateMemberRole,
+  moderateRole,
+  moderateRolePosition,
+} from "./internal/roles.js";
+import {
   createScheduledEvent,
   deleteScheduledEvent,
   editScheduledEvent,
@@ -401,6 +407,47 @@ export interface Member<G extends string = string> extends Handle<"member", G> {
    */
   ban(member: Member<G>, reason?: string): void;
   /**
+   * Gives `member` the role from the Discord app: needs Manage Roles and a role above it. The bot
+   * hears `guildMemberUpdate` with GuildMembers and, with View Audit Log, the audit log entry naming
+   * who did it.
+   * @example
+   * ```ts
+   * mod.giveRole(alice, vip);
+   * await discord.waitForMessage(generalChannel, "Alice is now a VIP");
+   * ```
+   */
+  giveRole(member: Member<G>, role: Role<G>): void;
+  /**
+   * Removes the role from `member`, like `giveRole`.
+   * @example mod.removeRole(alice, vip); // a bot that checks for the role should refuse her now
+   */
+  removeRole(member: Member<G>, role: Role<G>): void;
+  /**
+   * Edits a role from the Discord app: needs Manage Roles and a role above it. `permissions` replace
+   * the ones it has, and only permissions the member has can be added. The bot hears `roleUpdate`.
+   * @example owner.editRole(vip, { name: "VIP+", permissions: Permission.AttachFiles, mentionable: true });
+   */
+  editRole(
+    role: Role<G>,
+    changes: {
+      name?: string | undefined;
+      permissions?: bigint | undefined;
+      /** Whether anyone can ping it. Otherwise that needs Mention Everyone. */
+      mentionable?: boolean | undefined;
+    },
+  ): void;
+  /**
+   * Moves a role right above or below another one, or the bot's highest role (`"bot"`). Needs Manage
+   * Roles and a role above both. The bot hears `roleUpdate` for each role whose position changed.
+   * @example owner.moveRole(vip, { above: "bot" }); // the bot can't hand out vip any more
+   */
+  moveRole(
+    role: Role<G>,
+    where:
+      | { above: Role<G> | "bot"; below?: never }
+      | { below: Role<G> | "bot"; above?: never },
+  ): void;
+  /**
    * Renames the guild, which needs Manage Server (the owner has it). The bot hears `guildUpdate`.
    * @example discord.owner(server).renameGuild("SIN 2"); // a bot that shows the guild name should follow
    */
@@ -596,8 +643,9 @@ class Discord {
 
   /**
    * A role in `guild` with no permissions, for members to pick in a role select or to give with
-   * `member(…, { roles })`. Roles stack in the order you make them, each above the last, so make one
-   * the bot must hand out before `start`: the bot's own role then sits above it.
+   * `member(…, { roles })` or `member.giveRole`. Roles stack in the order you make them, each above
+   * the last, so make one the bot must hand out before `start`: the bot's own role then sits above
+   * it. To change that, see `member.moveRole`.
    * @example
    * ```ts
    * const announcements = discord.role(server, "Announcements");
@@ -1479,6 +1527,81 @@ class MemberActor {
       "ban",
       reason,
     );
+  }
+
+  giveRole(member: Member, role: Role): void {
+    this.setRole(member, role, true);
+  }
+
+  removeRole(member: Member, role: Role): void {
+    this.setRole(member, role, false);
+  }
+
+  private setRole(member: Member, role: Role, held: boolean) {
+    this.markAction();
+    moderateMemberRole(
+      this.mock,
+      this.guild(),
+      this.user(),
+      this.userOf(member),
+      this.roleOf(role),
+      held,
+    );
+  }
+
+  editRole(
+    role: Role,
+    changes: {
+      name?: string | undefined;
+      permissions?: bigint | undefined;
+      mentionable?: boolean | undefined;
+    },
+  ): void {
+    this.markAction();
+    moderateRole(
+      this.mock,
+      this.guild(),
+      this.user(),
+      this.roleOf(role),
+      changes,
+    );
+  }
+
+  moveRole(
+    role: Role,
+    { above, below }: { above?: Role | "bot"; below?: Role | "bot" },
+  ): void {
+    const other = above ?? below;
+    if (!other)
+      throw new Error(
+        'discordjs-test-kit: moveRole needs { above } or { below }: a role, or "bot"',
+      );
+    this.markAction();
+    moderateRolePosition(
+      this.mock,
+      this.guild(),
+      this.user(),
+      this.roleOf(role),
+      above ? "above" : "below",
+      other === "bot" ? this.botRole() : this.roleOf(other),
+    );
+  }
+
+  private roleOf(role: Role) {
+    const found = this.guild().roles.get(role.id);
+    if (!found)
+      throw new Error(`discordjs-test-kit: role ${role.name} was deleted`);
+    return found;
+  }
+
+  private botRole() {
+    const guild = this.guild();
+    const role = highestRole(guild, this.mock.state.bot.id);
+    if (role.id === guild.id)
+      throw new Error(
+        `discordjs-test-kit: the bot has no role in ${guild.name}: start it with permissions to give it one`,
+      );
+    return role;
   }
 
   createInvite(

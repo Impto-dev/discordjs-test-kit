@@ -1,5 +1,9 @@
 import { once } from "node:events";
-import type { APIChannel, APITextChannel } from "discord-api-types/v10";
+import type {
+  APIChannel,
+  APIRole,
+  APITextChannel,
+} from "discord-api-types/v10";
 import {
   ChannelType,
   Client,
@@ -658,25 +662,84 @@ it("counts each role's members, leaving out @everyone", async () => {
   expect(guild.id in counts).toBe(false);
 });
 
-it("moves a role up past another below the bot, and the bot hears it", async () => {
+/** The roles from the lowest, with the number Discord gives each. */
+const numbered = (record: { roles: Map<string, APIRole> }) =>
+  [...record.roles.values()]
+    .toSorted((a, b) => a.position - b.position || Number(b.id) - Number(a.id))
+    .map((role) => `${role.name} ${role.position}`);
+
+it("puts new roles at position 1 without renumbering the others, the older above the newer", async () => {
   // Arrange
   const { guild, record } = await start(Permission.ManageRoles);
-  const helpers = await guild.roles.create({ name: "helpers" });
-  const mods = await guild.roles.create({ name: "mods" });
-  const updated = once(client, Events.GuildRoleUpdate);
+  const updated: string[] = [];
+  client.on(Events.GuildRoleUpdate, (_, role) => updated.push(role.name));
 
   // Act
-  await mods.setPosition(2);
+  await guild.roles.create({ name: "older" });
+  await guild.roles.create({ name: "newer" });
+  await mock.waitForIdle();
 
   // Assert
-  expect([
-    record.roles.get(mods.id)!.position,
-    record.roles.get(helpers.id)!.position,
-  ]).toEqual([2, 1]);
-  await updated;
+  expect(numbered(record)).toEqual([
+    "@everyone 0",
+    "newer 1",
+    "older 1",
+    "admins 1",
+    "bot 2",
+  ]);
+  expect(updated).toEqual([]);
 });
 
-it("refuses to move a role up to the bot's own", async () => {
+it("moves a role up past another below the bot, and the bot hears each role renumbered", async () => {
+  // Arrange
+  const { guild, record } = await start(Permission.ManageRoles);
+  await guild.roles.create({ name: "older" });
+  const newer = await guild.roles.create({ name: "newer" });
+  const updated: string[] = [];
+  client.on(Events.GuildRoleUpdate, (_, role) =>
+    updated.push(`${role.name} ${role.rawPosition}`),
+  );
+
+  // Act
+  await newer.setPosition(2);
+  await mock.waitForIdle();
+
+  // Assert
+  expect(numbered(record)).toEqual([
+    "@everyone 0",
+    "older 1",
+    "newer 2",
+    "admins 3",
+    "bot 4",
+  ]);
+  expect(updated).toEqual(["newer 2", "admins 3", "bot 4"]);
+});
+
+it("ranks members whose highest roles share a position by which role is older", async () => {
+  // Arrange
+  const { guild, record, alice, admin } = await start(
+    Permission.ManageRoles | Permission.KickMembers,
+  );
+  const older = await guild.roles.create({
+    name: "older",
+    permissions: Permission.KickMembers,
+  });
+  const newer = await guild.roles.create({ name: "newer" });
+  const bob = mock.createUser("bob");
+  mock.addMember(record, bob);
+  mock.giveRole(record, alice, older.id);
+  mock.giveRole(record, bob, newer.id);
+
+  // Act
+  const upward = () => mock.moderate(record, alice, admin, "kick");
+  mock.moderate(record, alice, bob, "kick");
+
+  // Assert
+  expect(upward).toThrow("alice can't kick admin");
+  expect(record.members.has(bob.id)).toBe(false);
+});
+
+it("refuses to move a role up past the bot's own", async () => {
   // Arrange
   const { guild } = await start(Permission.ManageRoles);
   const helpers = await guild.roles.create({ name: "helpers" });
@@ -686,22 +749,22 @@ it("refuses to move a role up to the bot's own", async () => {
   const moved = helpers.setPosition(top);
 
   // Assert
-  expect((await refusal(moved)).code).toBe(50013);
+  expect(await refusal(moved)).toMatchObject({ code: 50013, status: 400 });
 });
 
 it("moves a lower role onto the bot's own position, where it lands just below the bot's", async () => {
   // Arrange
   const { guild, record } = await start(Permission.ManageRoles);
   const helpers = await guild.roles.create({ name: "helpers" });
-  const top = guild.members.me!.roles.highest;
+  // Discord's own number for it: discord.js's Role#position counts the roles below instead.
+  const top = record.roles.get(guild.members.me!.roles.highest.id)!;
 
   // Act
   await guild.roles.setPositions([{ role: helpers, position: top.position }]);
 
   // Assert
-  expect(record.roles.get(helpers.id)!.position).toBe(
-    record.roles.get(top.id)!.position - 1,
-  );
+  expect(helpers.comparePositionTo(top.id)).toBeLessThan(0);
+  expect(record.roles.get(helpers.id)!.position).toBe(top.position - 1);
 });
 
 it("bans several users at once and reports the ones it couldn't", async () => {

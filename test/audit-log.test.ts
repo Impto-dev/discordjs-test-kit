@@ -126,3 +126,34 @@ it("doesn't let a member without Ban Members ban", async () => {
 
   expect(() => mock.moderate(guild, alice, mod, "ban")).toThrow("Ban Members");
 });
+
+it("logs the bot's own role edits and moves, with its reason", async () => {
+  // Arrange
+  const { cached } = await start(
+    Permission.ViewAuditLog | Permission.ManageRoles,
+  );
+  const older = await cached.roles.create({ name: "older" });
+  const newer = await cached.roles.create({ name: "newer" });
+
+  // Act
+  await newer.setName("newest", "tidy up");
+  await newer.setPosition(2, { reason: "sort" });
+  await older.setName("older"); // Changes nothing, so there's nothing to log.
+
+  // Assert
+  const log = await cached.fetchAuditLogs({ user: client.user! });
+  expect(
+    [...log.entries.values()]
+      .reverse()
+      // By number: discord.js 14.26.4, the oldest version the kit supports, has no name for a move.
+      .map((e) => [Number(e.action), e.targetId, e.reason, e.changes]),
+  ).toEqual([
+    [
+      AuditLogEvent.RoleUpdate,
+      newer.id,
+      "tidy up",
+      [{ key: "name", old: "newer", new: "newest" }],
+    ],
+    [33, null, "sort", []],
+  ]);
+});

@@ -326,7 +326,8 @@ export class DiscordState extends EventEmitter<{
       ...guild.roles.get(guild.id)!,
       id: snowflake(),
       name: input.name,
-      position: guild.roles.size,
+      position:
+        1 + Math.max(...[...guild.roles.values()].map((r) => r.position)),
       permissions: String(input.permissions),
     };
     guild.roles.set(role.id, role);
