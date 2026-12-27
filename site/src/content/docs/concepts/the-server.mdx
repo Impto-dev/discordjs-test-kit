@@ -30,10 +30,31 @@ Every builder returns a handle with an `.id`. Pass handles around, never ids. A 
 
 ## The least privilege Discord would give
 
-- The bot has only @everyone's permissions unless `start` grants it more: `discord.start(client, { commands, permissions: Permission.ManageRoles })`. That's the role its invite link would give it.
+- The bot has only @everyone's permissions unless `start` grants it more: `discord.start(client, { commands, permissions: Permission.ManageRoles })`. That's the role its invite link would give it. @everyone can view channels, send messages, read their history, use commands, and connect and speak in voice.
+- Sending a file takes `Permission.AttachFiles`. Pinging @everyone, or a role that isn't mentionable, takes `Permission.MentionEveryone`: without it the message is sent and pings neither. To catch a bot that pings the whole server by mistake, start it with that permission, then check the message's `mention_everyone`.
 - Each guild has a human owner, and the bot isn't it. Owners bypass every permission check, so a bot that owned the guild would pass tests it fails on Discord.
-- A member has no permissions beyond @everyone unless built with `permissions`. Use `discord.owner(server)` for someone who can do anything.
+- A member has no permissions beyond @everyone unless built with `permissions`, or with `roles` that have some. Use `discord.owner(server)` for someone who can do anything.
+
+## Roles
+
+`discord.role(server, "Moderators")` makes a role with no permissions. Someone with Manage Roles changes it, and who has it, as in the Discord app:
+
+```ts
+const moderators = discord.role(server, "Moderators");
+admin.editRole(moderators, { permissions: Permission.BanMembers });
+const mod = discord.member(server, "Mod", { roles: [moderators] });
+admin.removeRole(mod, moderators);
+```
+
+Each role sits above the ones made before it, and `start` gives the bot its role. A bot can only hand out roles below its own, so make those before `start`. To test a role the bot can't reach, move it: `admin.moveRole(moderators, { above: "bot" })`. For a role the bot creates, get a handle with `await discord.waitForRole(server, "Red")`.
 
 ## After `start`
 
 A member built after `start` joins while the bot is running, so the bot hears `guildMemberAdd`, as it would on Discord. Members built before `start` were already in the guild when the bot logged in, so it gets no join event for them.
+
+On a server that makes new members accept its rules first, a member joins with `pending` true and can't do anything until they accept:
+
+```ts
+const alice = discord.member(server, "Alice", { acceptedRules: false });
+alice.acceptRules(); // the bot hears guildMemberUpdate, with pending now false
+```

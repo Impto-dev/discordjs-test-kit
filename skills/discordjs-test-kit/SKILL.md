@@ -50,8 +50,8 @@ it("should record the result when the winner reports", async () => {
 });
 ```
 
-- `createDiscord()` per test. Teardown is automatic and fails the test if the bot hit a route the kit doesn't model.
-- `start(client, { commands })` registers commands the way the bot's deploy script would: pass the same command JSON. Add `permissions` (from `Permission`; for a flag it lacks, discord.js's `PermissionFlagsBits` works, both are bigints) when the bot needs more than @everyone's. If the bot deploys its own commands instead, skip `commands` and let it: `client.application.id` is set once `start` resolves.
+- `createDiscord()` per test. Teardown is automatic and fails the test if the bot hit a route, or sent a field, the kit doesn't model.
+- `start(client, { commands })` registers commands the way the bot's deploy script would: pass the same command JSON. Add `permissions` (from `Permission`; for a flag it lacks, discord.js's `PermissionFlagsBits` works, both are bigints) when the bot needs more than @everyone's: sending files takes `Permission.AttachFiles`. If the bot deploys its own commands instead, skip `commands` and let it: `client.application.id` is set once `start` resolves.
 - Write every test as `// Arrange`, `// Act`, `// Assert`, separated by a blank line. The Act is the one thing the test is about: one member's action, which can take several steps of the same menu. Actions that only set the scene (joining, an earlier challenge) go in Arrange. Assert only after the Act; a second Act is a second test.
 - Name variables for what they are: `challengesChannel`, `reportMenu`, `searchResults`, not `c`, `msg`, `res`.
 
@@ -74,6 +74,11 @@ it("should record the result when the winner reports", async () => {
 | a member starts typing                           | `alice.startTyping(general)`: the bot hears `typingStart`                                                                                           |
 | DM the bot                                       | `alice.dm({ content })`, then `await discord.waitForDM(alice, /text/)`                                                                              |
 | a member with permissions                        | `discord.member(server, "Mod", { permissions: Permission.ModerateMembers })`                                                                        |
+| give or take a role                              | `const vip = discord.role(server, "VIP")`, then `mod.giveRole(alice, vip)`, `mod.removeRole(alice, vip)`                                            |
+| change what a role allows                        | `mod.editRole(vip, { permissions: Permission.BanMembers })`                                                                                         |
+| put a role out of the bot's reach                | `discord.owner(server).moveRole(vip, { above: "bot" })`                                                                                             |
+| reach a role the bot created                     | `const red = await discord.waitForRole(server, "Red")`                                                                                              |
+| a new member who must accept the rules first     | `const alice = discord.member(server, "Alice", { acceptedRules: false })`, then `alice.acceptRules()`                                               |
 | a member Discord hasn't seen for a while (prune) | `discord.member(server, "Ghost", { inactiveDays: 40 })`                                                                                             |
 | someone joins through an invite                  | `const code = alice.createInvite(general)`, then `discord.member(server, "Carol", { invite: code })`                                                |
 | join, move, leave voice or a stage               | `const lobby = discord.voiceChannel(server, "lobby")`, `alice.joinVoice(lobby)`, `alice.leaveVoice()`; a stage channel works the same way           |
@@ -82,7 +87,7 @@ it("should record the result when the winner reports", async () => {
 | mark an event Interested, or take it back        | `alice.markInterested(raid)`, `alice.unmarkInterested(raid)`; the bot needs Partials.User or the user cached to hear it                             |
 | add, rename, delete an emoji or sticker          | `const pog = mod.addEmoji("pog")`, `mod.renameExpression(pog, "poggers")`, `mod.deleteExpression(pog)`                                              |
 | edit or delete their own message                 | `alice.editMessage(message, "fixed")`, `alice.deleteMessage(message)`                                                                               |
-| another bot posts                                | `discord.member(server, "Carl-bot", { bot: true })`: its posts carry `author.bot`                                                                   |
+| another bot posts                                | `const status = discord.member(server, "Status", { bot: true })`, `status.post(channel, { embeds: [{ title: "Down" }] })`                           |
 | deny or allow in one channel                     | `discord.deny(channel, "bot", Permission.SendMessages)` (or a member, a role, `"everyone"`), `discord.allow(…)`                                     |
 | a moderator locks a thread                       | `mod.lockThread(thread)`, which needs Manage Threads                                                                                                |
 | change nickname, leave the server                | `alice.setNickname("Al")`, `alice.leaveGuild()`                                                                                                     |
@@ -103,7 +108,9 @@ it("should record the result when the winner reports", async () => {
 | check the bot sent nothing more                  | `await discord.waitForIdle()`, then assert                                                                                                          |
 | let a menu or collector time out                 | `await discord.skipTime(60_000)`, then assert                                                                                                       |
 | wait for anything else, or absence               | `await vi.waitFor(() => expect(…).…)`                                                                                                               |
-| read what's there now                            | `discord.messages(channel)`, `discord.dms(member)`                                                                                                  |
+| read what everyone sees there now                | `discord.messages(channel)`, `discord.dms(member)`; private replies aren't in it                                                                    |
+| check whom a message pings                       | `message.mention_everyone`, `message.mention_roles`, `message.mentions`                                                                             |
+| read a file the bot sent                         | `const file = await fetch(message.attachments[0].url)`, then `await file.text()`                                                                    |
 
 A message the bot updates in place is the same object the test holds, so keep one variable per menu and act on it line by line. When the bot answers with a new message, use the value `click` or `select` returns.
 
@@ -116,6 +123,7 @@ One test is one journey a user takes: arrange the server, act as members, assert
 - **Discord failing**: `discord.answerWith(...)` with `respond.serverError(503)` or a rate limit on the route the flow depends on. Assert what the user sees then.
 - **Interactions the bot must answer.** Await every `runCommand`, `click` and `select`. A bot that ignores a press, an unknown button or a rate-limited command fails here with "The application did not respond", which is what the user sees.
 - **Who can see the reply**: an ephemeral reply stays private (another member acting on it is refused), and a public one is in `discord.messages(channel)`.
+- **Whom it pings**: when the bot repeats text a member typed, make them type `@everyone` and assert `mention_everyone` is false. Start the bot with the permissions its invite grants, `Permission.MentionEveryone` included: without that one nothing it sends can ping everyone, so the test can't fail.
 - **Gateway events the bot listens to** (a member joins, leaves, changes nickname or display name; the bot is kicked), including for members who were there before the bot started.
 
 Stub third parties (an AI model, a music source, a payment API) the way you would anywhere. Never stub Discord or discord.js. Before asserting "exactly one reply" or "no reply", `await discord.waitForIdle()`; never a sleep.
@@ -143,5 +151,5 @@ The mock names messages by their text and lists what exists. Fix the test from t
 | `the bot deferred, then went quiet`               | The bot deferred and never answered: a real bug, or an `answerWith` you set                                                  |
 | `alice isn't a member of X`                       | The member acts in a server they never joined, or after `leave()`                                                            |
 | `no message in #x matched … within 2s. Last 3: …` | The bot didn't post it; the last messages show what it did post                                                              |
-| `unhandled requests: …`                           | The bot used a route the kit doesn't model yet: report it                                                                    |
+| `unhandled requests: …`                           | The bot used a route, or sent a field, the kit doesn't model yet: report it                                                  |
 | `AutoMod blocked alice's message: "…"`            | A rule (the bot's or the server's) blocked the post, as on Discord: `expect(() => alice.post(…)).toThrow("AutoMod blocked")` |

@@ -22,6 +22,8 @@ The bot runs on its own timeline. Every method that waits for it starts with `wa
 
 Waits up to 2 seconds for a message the bot created or edited **since the latest action** whose text contains the string or matches the RegExp. The text is the content plus each embed's title, description, fields and footer. `waitForMessage` looks in a channel or thread, `waitForDM` in a member's DMs with the bot. On timeout it fails and shows the last three messages there.
 
+`waitForMessage` also finds a reply that only one member can see. `discord.messages(channel)` doesn't list those: it's what everyone in the channel sees, so an empty list means nobody saw a post.
+
 Only the bot's messages count, so a member's own `!ping` never satisfies `waitForMessage(channel, /ping/)`.
 
 ## `waitForIdle`
@@ -38,9 +40,9 @@ That wait adds up: 40 clicks spend 4 seconds in it. Change it for the whole test
 
 Lower it only when the bot does nothing between sending a message and listening for its buttons. The kit can't see the bot's database queries or timers, so that work has to fit in the wait. If it doesn't, the click lands before the bot listens, and the test fails with "The application did not respond" although the bot works on Discord.
 
-## Threads and sound
+## Threads, channels, roles and sound
 
-`waitForThread(channel, name)` waits for a thread the bot starts in `channel`, by name. `waitForThreadFrom(message)` waits for the thread the bot starts from `message`, whatever it names it. `waitForTextChannel(server, name)` waits for a text channel in the server, by name, such as a ticket channel the bot opens. `waitForSound(channel)` waits for the bot to play sound in a voice or stage channel. Each gives up after 2 seconds.
+`waitForThread(channel, name)` waits for a thread the bot starts in `channel`, by name. `waitForThreadFrom(message)` waits for the thread the bot starts from `message`, whatever it names it. `waitForTextChannel(server, name)` waits for a text channel in the server, by name, such as a ticket channel the bot opens, and `waitForRole(server, name)` for a role. `waitForSound(channel)` waits for the bot to play sound in a voice or stage channel. Each gives up after 2 seconds.
 
 ## Anything else
 

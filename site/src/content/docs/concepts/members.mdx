@@ -20,5 +20,7 @@ alice.dm({ content: "help" });
 - **Buttons and options are picked by label**, as a person reads them. A label that matches none or several fails and lists what's there.
 - **Ephemeral replies stay private.** Another member acting on one is refused.
 - **Commands check permissions.** A member without the command's `default_member_permissions` can't run it.
+- **Posts ping as Discord decides.** The bot gets a member's post with `mentions`, `mention_roles` and `mention_everyone` filled in, and @everyone pings only when the member has Mention Everyone.
+- **Another bot is a member too.** `discord.member(server, "Status", { bot: true })` posts messages with `author.bot`, and can post embeds, which a person can't.
 
 The full list of actions is in the [testing guide](/testing-guide/#one-way-per-action).
