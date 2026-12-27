@@ -1015,6 +1015,8 @@ class Discord {
     await this.mock.waitForIdle({ quietMs: this.quietTimeMs });
     this.markAction();
     skip(ms);
+    // The quiet spell counts from here, as from a Dispatch: the bot answers the timeouts next.
+    this.mock.activity.emit("change");
     await this.mock.waitForIdle({ quietMs: this.quietTimeMs });
   }
 
