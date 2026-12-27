@@ -60,3 +60,39 @@ it("purges the member's message, not the bot's ephemeral reply", async () => {
   expect(reply.content).toBe("Deleted 1 message(s).");
   expect(discord.messages(general).map((m) => m.content)).not.toContain("spam");
 });
+
+it("lists only what everyone in the channel can see, and still finds a later private reply", async () => {
+  // Arrange
+  const discord = await createDiscord();
+  const server = discord.guild("Titan");
+  const general = discord.textChannel(server, "general");
+  const alice = discord.member(server, "Alice");
+  const client = new Client({
+    intents: [GatewayIntentBits.Guilds],
+    ...discord.clientOptions,
+  });
+  const flags = MessageFlags.Ephemeral;
+  client.on(Events.InteractionCreate, async (interaction) => {
+    if (!interaction.isChatInputCommand()) return;
+    await interaction.reply({ content: "Thanks", flags });
+    await interaction.followUp({ content: "A moderator will look", flags });
+    await interaction.followUp("Someone reported spam");
+  });
+  await discord.start(client, {
+    commands: [{ name: "report", description: "Reports spam" }],
+  });
+
+  // Act
+  const reply = await alice.runCommand(general, "report");
+  const later = await discord.waitForMessage(general, "will look");
+  await discord.waitForMessage(general, "reported spam");
+
+  // Assert
+  expect([reply.content, later.content]).toEqual([
+    "Thanks",
+    "A moderator will look",
+  ]);
+  expect(discord.messages(general).map((m) => m.content)).toEqual([
+    "Someone reported spam",
+  ]);
+});

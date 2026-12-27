@@ -1183,7 +1183,9 @@ class Discord {
   }
 
   /**
-   * Every message in `channel`, oldest first. To wait for one, use `waitForMessage`.
+   * Every message everyone in `channel` can see, oldest first. A reply only one member can see (an
+   * ephemeral one) isn't there: the action that got it resolves with it. To wait for a message, use
+   * `waitForMessage`, which finds those too.
    * @example
    * ```ts
    * alice.post(generalChannel, { content: "!ping" });
@@ -1195,7 +1197,7 @@ class Discord {
   messages<G extends string>(
     channel: TextChannel<G> | Thread<G>,
   ): Message<G>[] {
-    return this.mock.messagesIn(channel.id) as Message<G>[];
+    return this.mock.historyIn(channel.id) as Message<G>[];
   }
 
   /**
