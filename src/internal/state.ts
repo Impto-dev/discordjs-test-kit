@@ -124,6 +124,12 @@ export interface WebhookRecord {
   sourceChannelId?: string;
 }
 
+/** How someone joins a guild: their nickname in it, and whether they still have its rules to accept. */
+export interface Joining {
+  nick?: string | undefined;
+  pending?: boolean | undefined;
+}
+
 export interface GuildRecord {
   id: string;
   name: string;
@@ -298,7 +304,7 @@ export class DiscordState extends EventEmitter<{
   addMember(
     guildId: string,
     userId: string,
-    input: { nick?: string } = {},
+    input: Joining = {},
   ): APIGuildMember {
     const guild = this.requireGuild(guildId);
     const member: APIGuildMember = {
@@ -308,7 +314,7 @@ export class DiscordState extends EventEmitter<{
       nick: input.nick ?? null,
       avatar: null,
       banner: null,
-      pending: false,
+      pending: input.pending ?? false,
       premium_since: null,
       communication_disabled_until: null,
       deaf: false,

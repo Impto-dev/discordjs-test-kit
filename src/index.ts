@@ -44,6 +44,7 @@ import {
   editScheduledEvent,
   setInterest,
 } from "./internal/scheduled-events.js";
+import { acceptRules, requireAcceptedRules } from "./internal/screening.js";
 
 export { respond } from "./internal/rest.js";
 export type { RestResponse } from "./internal/rest.js";
@@ -363,6 +364,17 @@ export interface Member<G extends string = string> extends Handle<"member", G> {
    */
   setDisplayName(name: string | null): void;
   /**
+   * Accepts the server's rules, for a member who joined with `acceptedRules: false`. The bot hears
+   * `guildMemberUpdate`, with `pending` now false.
+   * @example
+   * ```ts
+   * const alice = discord.member(server, "Alice", { acceptedRules: false });
+   * alice.acceptRules();
+   * await discord.waitForMessage(generalChannel, "Welcome, Alice!");
+   * ```
+   */
+  acceptRules(): void;
+  /**
    * Leaves the guild. The bot hears `guildMemberRemove` with GuildMembers.
    * @example
    * ```ts
@@ -672,6 +684,8 @@ class Discord {
    * them roles made with `discord.role`, for a bot that checks roles by name. `invite` is the
    * code they join through, from `member.createInvite`: its uses go up, as invite trackers expect.
    * `inactiveDays` is how long since Discord last saw them, for prune; everyone else was seen now.
+   * `acceptedRules: false` is for a server that makes new members accept its rules first: the bot
+   * sees them join with `pending` true, and they can't do anything there until `acceptRules()`.
    * `bot: true` makes another bot, whose posts carry `author.bot`; the audit log shows it added by
    * `addedBy`, the server's owner unless you say.
    * @example const alice = discord.member(server, "Alice");
@@ -688,18 +702,21 @@ class Discord {
       roles?: Role<NoInfer<G>>[] | undefined;
       invite?: string | undefined;
       inactiveDays?: number | undefined;
+      acceptedRules?: boolean | undefined;
       bot?: boolean | undefined;
       addedBy?: Member<NoInfer<G>> | undefined;
     } = {},
   ): Member<G> {
     const user = this.mock.createUser(name, { bot: options.bot });
     const record = this.g(guild);
+    const joining = {
+      nick: options.nickname,
+      // A bot never has rules to accept.
+      pending: options.acceptedRules === false && !options.bot,
+    };
     if (options.invite === undefined)
-      this.mock.addMember(record, user, { nick: options.nickname });
-    else
-      this.mock.joinWithInvite(record, options.invite, user, {
-        nick: options.nickname,
-      });
+      this.mock.addMember(record, user, joining);
+    else this.mock.joinWithInvite(record, options.invite, user, joining);
     if (options.permissions !== undefined)
       this.mock.createRole(record, `${name}'s role`, options.permissions, [
         user,
@@ -1502,9 +1519,16 @@ class MemberActor {
     this.mock.setDisplayName(this.user(), name);
   }
 
+  acceptRules(): void {
+    this.markAction();
+    const guild = this.mock.state.requireGuild(this.guildId);
+    acceptRules(this.mock, guild, this.user());
+  }
+
   leaveGuild(): void {
     this.markAction();
-    this.mock.removeMember(this.guild(), this.user());
+    const guild = this.mock.state.requireGuild(this.guildId);
+    this.mock.removeMember(guild, this.user());
   }
 
   kick(member: Member, reason?: string): void {
@@ -1609,12 +1633,11 @@ class MemberActor {
     options: { maxUses?: number | undefined } = {},
   ): string {
     this.markAction();
-    return createInvite(
-      this.mock,
-      this.mock.state.requireChannel(channel.id),
-      this.user(),
-      { max_uses: options.maxUses },
-    ).code;
+    const where = this.mock.state.requireChannel(channel.id);
+    this.mock.requireMembership(this.user(), where);
+    return createInvite(this.mock, where, this.user(), {
+      max_uses: options.maxUses,
+    }).code;
   }
 
   joinVoice(channel: VoiceChannel | StageChannel): void {
@@ -1805,8 +1828,11 @@ class MemberActor {
   private userOf(member: Member) {
     return this.mock.state.requireUser(member.id);
   }
+  /** The server they act in, which takes having accepted its rules. */
   private guild() {
-    return this.mock.state.requireGuild(this.guildId);
+    const guild = this.mock.state.requireGuild(this.guildId);
+    requireAcceptedRules(guild, this.user());
+    return guild;
   }
 }
 

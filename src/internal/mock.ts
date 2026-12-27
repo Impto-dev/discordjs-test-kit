@@ -74,10 +74,11 @@ import {
 import { outranks } from "./roles.js";
 import { runnable, wall } from "./runnable-clock.js";
 import { registerScheduledEventRoutes } from "./scheduled-events.js";
+import { requireAcceptedRules } from "./screening.js";
 import { snowflake } from "./snowflake.js";
 import { registerSoundboardRoutes } from "./soundboard.js";
 import { endStage, registerStageRoutes, startStage } from "./stages.js";
-import { DiscordState, type GuildRecord } from "./state.js";
+import { DiscordState, type GuildRecord, type Joining } from "./state.js";
 import { registerTemplateRoutes } from "./templates.js";
 import {
   addMentionedToPrivateThread,
@@ -559,7 +560,7 @@ export class DiscordMock {
     return record;
   }
 
-  addMember(guild: GuildRecord, user: APIUser, opts: { nick?: string } = {}) {
+  addMember(guild: GuildRecord, user: APIUser, opts: Joining = {}) {
     const member = this.state.addMember(guild.id, user.id, opts);
     this.gateway.dispatch(
       GatewayDispatchEvents.GuildMemberAdd,
@@ -578,7 +579,7 @@ export class DiscordMock {
     guild: GuildRecord,
     code: string,
     user: APIUser,
-    opts: { nick?: string } = {},
+    opts: Joining = {},
   ) {
     const invite = this.state.invites.get(code);
     if (invite?.guildId !== guild.id)
@@ -1817,7 +1818,7 @@ export class DiscordMock {
    * server's channels at all (Discord answers 50001 Missing Access), so the World refuses the
    * action rather than let a test act as someone the bot would never hear from.
    */
-  private requireMembership(user: APIUser, channel: APIChannel) {
+  requireMembership(user: APIUser, channel: APIChannel) {
     if (!("guild_id" in channel) || !channel.guild_id) return undefined;
     const guild = this.state.requireGuild(channel.guild_id);
     const member = guild.members.get(user.id);
@@ -1825,6 +1826,7 @@ export class DiscordMock {
       throw new Error(
         `discordjs-test-kit: ${user.username} isn't a member of ${guild.name}`,
       );
+    requireAcceptedRules(guild, user);
     // topics/threads: a private thread is visible only to its members and to MANAGE_THREADS.
     if (
       channel.type === ChannelType.PrivateThread &&

@@ -12,6 +12,7 @@ import { reasonOf, recordAudit } from "./audit.js";
 import type { DiscordMock } from "./mock.js";
 import { computePermissions, Permission } from "./payloads.js";
 import { respond, type RestHandler } from "./rest.js";
+import { requireAcceptedRules } from "./screening.js";
 import { snowflake } from "./snowflake.js";
 
 // Stages. Sources: Discord's docs, resources/stage-instance (the object; a topic of 1-120
@@ -38,6 +39,7 @@ function requireModerator(
   channel: APIChannel,
 ) {
   const guild = guildOf(mock, channel);
+  requireAcceptedRules(guild, user);
   if (
     (computePermissions(mock.state, guild, user.id, channel) & moderator) !==
     moderator
