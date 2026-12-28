@@ -51,7 +51,7 @@ it("should record the result when the winner reports", async () => {
 ```
 
 - `createDiscord()` per test. Teardown is automatic and fails the test if the bot hit a route, or sent a field, the kit doesn't model.
-- `start(client, { commands })` registers commands the way the bot's deploy script would: pass the same command JSON. Add `permissions` (from `Permission`; for a flag it lacks, discord.js's `PermissionFlagsBits` works, both are bigints) when the bot needs more than @everyone's: sending files takes `Permission.AttachFiles`. If the bot deploys its own commands instead, skip `commands` and let it: `client.application.id` is set once `start` resolves.
+- `start(client, { commands })` registers commands the way the bot's deploy script would: pass the same command JSON. Add `permissions` (from `Permission`; for a flag it lacks, discord.js's `PermissionFlagsBits` works, both are bigints) when the bot needs more than @everyone's: sending files takes `Permission.AttachFiles`, embeds `Permission.EmbedLinks`, writing in a thread `Permission.SendMessagesInThreads`. If the bot deploys its own commands instead, skip `commands` and let it: `client.application.id` is set once `start` resolves.
 - Write every test as `// Arrange`, `// Act`, `// Assert`, separated by a blank line. The Act is the one thing the test is about: one member's action, which can take several steps of the same menu. Actions that only set the scene (joining, an earlier challenge) go in Arrange. Assert only after the Act; a second Act is a second test.
 - Name variables for what they are: `challengesChannel`, `reportMenu`, `searchResults`, not `c`, `msg`, `res`.
 
@@ -69,6 +69,10 @@ it("should record the result when the winner reports", async () => {
 | a member who closed their DMs                    | `alice.closeDMs()`: the bot's DMs to them fail with 50007, so test what the bot says instead                                                        |
 | pick from a select menu                          | `await alice.select(message, "5-2")`                                                                                                                |
 | pick members, roles or channels                  | `await alice.select(setupPanel, [bob, discord.role(server, "mods")])`                                                                               |
+| start a thread                                   | `alice.startThread(channel, "Login help")`, or from a message; `{ private: true }` for a private one                                                |
+| a member whose Discord account is old or new     | `discord.member(server, "Erin", { accountAgeDays: 400 })`; without it, the account was made just now                                                |
+| reach a voice room the bot made                  | `alice.joinVoice(lobby)`, then `const room = await discord.waitForVoiceChannel(server, "Alice's room")`; its chat works like a text channel's       |
+| hide or close a channel                          | `discord.deny(channel, "everyone", Permission.ViewChannel)`; the bot loses it too, unless `discord.allow(channel, "bot", …)`                        |
 | post, open a forum post, react                   | `alice.post(channel, { content })`, `alice.postInForum(forum, { title, content, tags: ["Bug"] })`, `alice.react(message, "✅")`                     |
 | vote in a poll, take the vote back               | `alice.vote(poll, "Pizza")`, `alice.unvote(poll)`                                                                                                   |
 | a member starts typing                           | `alice.startTyping(general)`: the bot hears `typingStart`                                                                                           |

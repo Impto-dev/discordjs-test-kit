@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.9.0
+
+Permissions work as they do on Discord: in hidden channels, voice channels and threads, for members as for the bot. Twelve open-source bots were run on the kit to find where it was too kind. Most of what changed was checked against a real Discord server.
+
+### May fail tests that passed
+
+These bots work in the kit but not on Discord, so their tests now fail:
+
+- Sending an embed takes Embed Links. Without it, a message with text loses its embeds, and one with nothing else is refused (50013). If your bot's invite grants it, add `Permission.EmbedLinks` to the `permissions` of `discord.start`.
+- Writing in a thread takes Send Messages in Threads (50001), not Send Messages. Add `Permission.SendMessagesInThreads` too.
+- A bot without Connect in a voice or stage channel is refused everything about it with Missing Access (50001): editing it, deleting it, even giving itself Connect back. That's what happens to a bot that denies Connect to @everyone and forgets itself.
+- A bot that can't see a channel gets it named `___hidden___`, and no messages or events from it. The bot loses the channel when an admin, or the bot itself, denies View Channel to @everyone.
+- A private thread is closed to a bot that isn't in it and lacks Manage Threads.
+- In an archived thread, editing, deleting and reacting are refused (50083). In a locked one, so is writing without Manage Threads (50001). A bot that locks its own thread without Manage Threads can't unlock it.
+- A thread's slowmode takes Manage Threads. Changing a thread someone else started without it is refused with Missing Access (50001), not 50013, and so is giving your own post a tag only moderators give.
+- Reacting with something that isn't an emoji is refused with Unknown Emoji (10014).
+- A timed-out member, or bot, keeps only View Channel and Read Message History.
+- A voice channel's user limit goes to 99 and its bitrate from 8,000 to 96,000, and a channel's position starts at 0. Anything else is refused (50035).
+
+These are about the test itself:
+
+- A member's action throws when they lack the permission for it where they act: posting, reacting, using a command, pressing a button, creating an invite. They can also react, attach files, start threads and create invites without being given the permission, as on a new server.
+- A member can't join a full voice channel, unless they have Move Members.
+- `start` refuses discord.js older than 14.22, which used to hang.
+- A bug in the kit itself fails the test. The bot used to get a 500, which many bots ignore.
+
+What a bot or a test reads can differ from before:
+
+- A channel made in a category starts with the category's permissions, and follows them until its own change.
+- Starting a thread, renaming it, adding a member to it and pinning a message leave Discord's own messages in the channel or thread, and the bot hears `messageCreate` for them. `waitForMessage` skips them.
+- Overwrites the bot sends back unchanged don't count, so a bot can edit a channel whose overwrites hold permissions it lacks. A change to one it lacks is still refused.
+
+### Added
+
+- `alice.startThread(channel, "Login help")`, from a channel or a message, public or private.
+- `discord.waitForVoiceChannel(server, name)`: a handle for the room a bot makes.
+- The chat of voice and stage channels: members post, run commands and click there, and the bot writes there.
+- `discord.member(server, "Erin", { accountAgeDays: 400 })`, for a bot that turns new accounts away.
+- `discord.deny` and `discord.allow` take voice and stage channels.
+- A member reacts with the server's own emoji, and deletes someone else's message with Manage Messages.
+- Webhooks write in threads (`threadId`) and start forum posts (`threadName`, `appliedTags`), and have their own picture.
+- A channel's position, and a voice channel's user limit, bitrate, region and video quality, set and edited by the bot.
+- A thread's slowmode, `invitable`, and pinning a forum post.
+
+### Fixed
+
+- Actions a test starts together, such as two clicks at once, land together. The second used to wait until the bot was done with the first.
+- A webhook's token has the length Discord gives it, which discord.js checks in a webhook's url.
+
 ## 0.8.0
 
 The kit keeps what a bot puts on a message. It used to drop files, stickers, pings, nonces, text to speech and forwards, and answer as if they had been sent. Most of what it answers now was checked against a real Discord server.
@@ -131,7 +180,7 @@ These bots work in the kit but not on Discord, so their tests now fail:
 - Setting a channel overwrite that allows or denies a permission the bot doesn't hold is refused with Missing Permissions (50013). It used to succeed.
 - A bot deleting a member's message in their DMs is refused (50003). It used to succeed.
 - Without the Message Content intent turned on for your app (see `privilegedIntents` below), messages the bot fetches arrive without their text, as gateway events already did.
-- Listing who reacted without Read Message History, and listing archived private threads without Manage Threads, are refused with Missing Access (50001), not 50013.
+- Listing who reacted without Read Message History, and listing archived private threads without Manage Threads, are refused with Missing Access (50001), not 50013, and so is giving your own post a tag only moderators give.
 
 ### Added
 
