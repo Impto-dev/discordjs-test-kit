@@ -364,6 +364,9 @@ function invalid(
   return undefined;
 }
 
+/** What the test guild answered for a rule it doesn't have, to get, edit and delete it (2026-12-27). */
+const unknownRule = () => respond.error(404, 0, "404: Not Found");
+
 export function registerAutoModRoutes(
   mock: DiscordMock,
   authed: (handler: RestHandler) => RestHandler,
@@ -400,7 +403,7 @@ export function registerAutoModRoutes(
       const { refused, guild } = guarded(req.params.guildId!);
       if (refused) return refused;
       const rule = ruleIn(guild, req.params.ruleId!);
-      return rule ? respond.json(rule) : rest.gap("an unknown AutoMod rule");
+      return rule ? respond.json(rule) : unknownRule();
     }),
   );
 
@@ -467,7 +470,7 @@ export function registerAutoModRoutes(
       const { refused, guild } = guarded(req.params.guildId!);
       if (refused) return refused;
       const rule = ruleIn(guild, req.params.ruleId!);
-      if (!rule) return rest.gap("an unknown AutoMod rule");
+      if (!rule) return unknownRule();
       const body = (req.body ?? {}) as Partial<Rule> & Record<string, unknown>;
       const problem = invalid(mock, guild, body, rule.trigger_type);
       if (problem) return problem;
@@ -506,7 +509,7 @@ export function registerAutoModRoutes(
       const { refused, guild } = guarded(req.params.guildId!);
       if (refused) return refused;
       const rule = ruleIn(guild, req.params.ruleId!);
-      if (!rule) return rest.gap("an unknown AutoMod rule");
+      if (!rule) return unknownRule();
       state.autoModRules.delete(rule.id);
       announceRule(
         mock,
