@@ -4,6 +4,7 @@ import {
   GatewayIntentBits,
   type APIAuditLogChange,
   type APIAuditLogEntry,
+  type APIMessage,
 } from "discord-api-types/v10";
 import type { DiscordMock } from "./mock.js";
 import { computePermissions, Permission } from "./payloads.js";
@@ -58,6 +59,26 @@ export function recordAudit(
       { ...full, guild_id: guild.id },
       GatewayIntentBits.GuildModeration,
     );
+}
+
+/**
+ * Deleting someone else's message is a MESSAGE_DELETE entry, its target the author; your own isn't
+ * logged. These entries merge on Discord: not modelled.
+ */
+export function auditDeletion(
+  mock: DiscordMock,
+  guild: GuildRecord,
+  message: APIMessage,
+  userId: string,
+  reason?: string,
+) {
+  recordAudit(mock, guild, {
+    action_type: AuditLogEvent.MessageDelete,
+    user_id: userId,
+    target_id: message.author.id,
+    options: { channel_id: message.channel_id, count: "1" },
+    reason,
+  });
 }
 
 export function registerAuditLogRoutes(

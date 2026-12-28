@@ -1,5 +1,5 @@
 import { QUIET, reachOf, withFiles } from "./message-scenarios.js";
-import { requester, type Observation } from "./scenarios.js";
+import { requester, value, type Observation } from "./scenarios.js";
 import type { Target } from "./targets.js";
 
 const CHANNEL = /^contract-admin-\d+$/;
@@ -56,9 +56,19 @@ export async function runAdminScenarios(
     });
     const messageId = (sent.body as { id?: string } | null)?.id;
     if (messageId) {
+      const since = target.dispatches.length;
       out.pinMessage = await call(
         "PUT",
         `${channel}/messages/pins/${messageId}`,
+      );
+      await new Promise((r) => setTimeout(r, 1_000));
+      out.pinnedNotices = value(
+        target.dispatches
+          .slice(since)
+          .filter(
+            ({ t, d }) =>
+              t === "MESSAGE_CREATE" && (d as { type: number }).type === 6,
+          ).length,
       );
       out.listPins = await call("GET", `${channel}/messages/pins`);
       out.unpinMessage = await call(

@@ -89,7 +89,9 @@ it("blocks a member's link with the bot's rule, times them out, alerts the log c
   expect(() =>
     mock.as(alice).sendMessage(general, "see https://example.com"),
   ).toThrow('AutoMod blocked alice\'s message: "No links here."');
-  mock.as(alice).sendMessage(general, "no link in this one");
+  const bob = mock.createUser("bob");
+  mock.addMember(guild, bob);
+  mock.as(bob).sendMessage(general, "no link in this one");
   await heard;
 
   expect(mock.state.messages.get(general.id)!.map((m) => m.content)).toEqual([
@@ -109,7 +111,7 @@ it("blocks a member's link with the bot's rule, times them out, alerts the log c
 
   await rule.setEnabled(false);
   expect(() =>
-    mock.as(alice).sendMessage(general, "https://example.com"),
+    mock.as(bob).sendMessage(general, "https://example.com"),
   ).not.toThrow();
 });
 

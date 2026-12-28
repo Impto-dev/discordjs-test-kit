@@ -6,6 +6,7 @@ import {
   type APIGuildMember,
   type APIMessage,
 } from "discord-api-types/v10";
+import { gatewayShows, hidden, sees } from "./access.js";
 import type { DiscordState, GuildRecord } from "./state.js";
 
 // Every flag Discord documents, under the names discord.js uses (PermissionFlagsBits).
@@ -15,23 +16,36 @@ export const Permission = PermissionFlagsBits;
 export const ALL_PERMISSIONS = (1n << 54n) - 1n;
 const ALL = ALL_PERMISSIONS;
 
-/** Discord's permission algorithm: base from roles, then @everyone/role/member overwrites. */
+/**
+ * What a timed-out member keeps: "Timed out members will temporarily lose all permissions except
+ * VIEW_CHANNEL and READ_MESSAGE_HISTORY. Owners and admin users with ADMINISTRATOR permissions are
+ * exempt" (topics/permissions#permissions-for-timed-out-members).
+ */
+const TIMED_OUT = Permission.ViewChannel | Permission.ReadMessageHistory;
+
+/**
+ * Discord's permission algorithm: base from roles, then @everyone/role/member overwrites, then a
+ * timeout. `extras` count as held by @everyone.
+ */
 export function computePermissions(
   state: DiscordState,
   guild: GuildRecord,
   userId: string,
   channel?: APIChannel,
+  extras = 0n,
 ): bigint {
   if (guild.ownerId === userId) return ALL;
   const member = guild.members.get(userId);
   if (!member) return 0n;
-  let base = BigInt(guild.roles.get(guild.id)!.permissions);
+  let base = BigInt(guild.roles.get(guild.id)!.permissions) | extras;
   for (const roleId of member.roles)
     base |= BigInt(guild.roles.get(roleId)?.permissions ?? "0");
   if (base & Permission.Administrator) return ALL;
+  const until = member.communication_disabled_until;
+  const kept = until && Date.parse(until) > Date.now() ? TIMED_OUT : ALL;
   // A thread takes its parent's overwrites (docs.discord.food/topics/threads).
   if (channel) channel = state.permissionChannel(channel);
-  if (!channel || !("permission_overwrites" in channel)) return base;
+  if (!channel || !("permission_overwrites" in channel)) return base & kept;
 
   const overwrites = channel.permission_overwrites ?? [];
   const apply = (ow: { allow: string; deny: string } | undefined) => {
@@ -52,7 +66,7 @@ export function computePermissions(
   apply(
     overwrites.find((o) => o.type === OverwriteType.Member && o.id === userId),
   );
-  return base;
+  return base & kept;
 }
 
 /** The guild object (resources/guild#guild-object): what REST answers and GUILD_UPDATE carries. */
@@ -126,9 +140,10 @@ export function guildCreatePayload(
     members,
     // Channels inside GUILD_CREATE carry no guild_id; the guild is implied.
     channels: guild.channelIds.map((id) => {
-      const { guild_id: _, ...channel } = state.channels.get(
-        id,
-      )! as APIChannel & {
+      const full = state.requireChannel(id);
+      const { guild_id: _, ...channel } = (
+        gatewayShows(state, full) ? full : hidden(full)
+      ) as APIChannel & {
         guild_id?: string;
       };
       return channel;
@@ -138,7 +153,8 @@ export function guildCreatePayload(
       (c) =>
         "thread_metadata" in c &&
         c.guild_id === guild.id &&
-        !c.thread_metadata?.archived,
+        !c.thread_metadata?.archived &&
+        sees(state, state.bot.id, c),
     ),
     // Footnote 2: a bot with GUILD_PRESENCES "receive[s] all presences if the guild has less than
     // large_threshold members". Members who never came online send none (inferred).

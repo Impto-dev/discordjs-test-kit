@@ -6,12 +6,15 @@ import {
   GatewayDispatchEvents,
   GatewayIntentBits,
   GatewayOpcodes,
+  ChannelType,
   MessageFlags,
+  type APIChannel,
   type APIMessage,
   type GatewaySendPayload,
   type GatewayVoiceStateUpdateData,
 } from "discord-api-types/v10";
 import { WebSocketServer, type WebSocket } from "ws";
+import { gatewayShows, hidden, reachesThread, sees } from "./access.js";
 import {
   guildCreatePayload,
   soundboardSoundsOf,
@@ -166,12 +169,7 @@ export class Gateway {
                 id: guild.id,
                 unavailable: true,
               });
-            else
-              this.send(
-                session,
-                GatewayDispatchEvents.GuildCreate,
-                guildCreatePayload(this.state, guild, session.intents),
-              );
+            else this.sendGuild(session, guild);
           return;
         }
         case GatewayOpcodes.Resume: {
@@ -323,11 +321,141 @@ export class Gateway {
   /** GUILD_CREATE for a guild created after the bot connected (docs: scenario 3, "joins a new guild"). */
   announceGuild(guild: GuildRecord) {
     for (const session of this.sessions.values())
-      this.send(
-        session,
-        GatewayDispatchEvents.GuildCreate,
-        guildCreatePayload(this.state, guild, session.intents),
+      this.sendGuild(session, guild);
+  }
+
+  private sendGuild(session: Session, guild: GuildRecord) {
+    this.send(
+      session,
+      GatewayDispatchEvents.GuildCreate,
+      guildCreatePayload(this.state, guild, session.intents),
+    );
+    this.shown.set(guild.id, this.shownIn(guild));
+  }
+
+  /** The channels each guild's bot was last sent in full, by guild id. */
+  private shown = new Map<string, Set<string>>();
+
+  private shownIn(guild: GuildRecord) {
+    return new Set(
+      guild.channelIds.filter((id) =>
+        gatewayShows(this.state, this.state.requireChannel(id)),
+      ),
+    );
+  }
+
+  /**
+   * What the bot is sent of `d`: a channel it can't view arrives without its details, and what happens
+   * in one doesn't arrive at all (topics/permissions, VIEW_CHANNEL; topics/threads, private threads).
+   */
+  private seenByBot(t: string, d: unknown): unknown {
+    const { state } = this;
+    const bot = state.bot.id;
+    switch (t) {
+      case GatewayDispatchEvents.ChannelCreate:
+      case GatewayDispatchEvents.ChannelUpdate:
+      case GatewayDispatchEvents.ChannelDelete: {
+        const channel = d as APIChannel;
+        return gatewayShows(state, channel) ? channel : hidden(channel);
+      }
+      case GatewayDispatchEvents.ThreadCreate:
+      case GatewayDispatchEvents.ThreadUpdate:
+      case GatewayDispatchEvents.ThreadDelete: {
+        const thread = d as APIChannel & { parent_id: string };
+        const parent = state.channels.get(thread.parent_id);
+        return parent &&
+          sees(state, bot, parent) &&
+          reachesThread(state, bot, { ...thread, thread_metadata: {} } as never)
+          ? d
+          : undefined;
+      }
+      case GatewayDispatchEvents.ThreadMembersUpdate: {
+        const { id, removed_member_ids: removed } = d as {
+          id: string;
+          removed_member_ids?: string[];
+        };
+        return removed?.includes(bot) ||
+          sees(state, bot, state.requireChannel(id))
+          ? d
+          : undefined;
+      }
+    }
+    if (
+      !t.startsWith("MESSAGE_") &&
+      t !== GatewayDispatchEvents.TypingStart &&
+      t !== GatewayDispatchEvents.ChannelPinsUpdate
+    )
+      return d;
+    const channel = state.channels.get(
+      (d as { channel_id: string }).channel_id,
+    );
+    return !channel || sees(state, bot, channel) ? d : undefined;
+  }
+
+  /**
+   * After an event that can change what the bot sees: CHANNEL_UPDATE for each channel it's now shown
+   * (resources/channel#channel-object-obfuscated-channels: an overwrite, its roles, a role's
+   * permissions, or joining voice), then THREAD_LIST_SYNC with the channel's active threads it can
+   * reach and its own members in them (gateway-events#thread-list-sync). The test guild sent both, in
+   * that order, when the bot got a role back (2026-12-27), and nothing for a channel it stopped seeing.
+   */
+  private syncAccess(guild: GuildRecord, t: string, d: unknown) {
+    const bot = this.state.bot.id;
+    const { user, user_id: userId } = d as {
+      user?: { id: string };
+      user_id?: string;
+    };
+    const { id: changed } = d as { id?: string };
+    const mayChange =
+      t === GatewayDispatchEvents.GuildRoleUpdate ||
+      t === GatewayDispatchEvents.GuildRoleDelete ||
+      (t === GatewayDispatchEvents.GuildMemberUpdate && user?.id === bot) ||
+      (t === GatewayDispatchEvents.VoiceStateUpdate && userId === bot) ||
+      t === GatewayDispatchEvents.ChannelCreate ||
+      t === GatewayDispatchEvents.ChannelUpdate ||
+      t === GatewayDispatchEvents.ChannelDelete;
+    const before = this.shown.get(guild.id);
+    if (!mayChange || !before) return;
+    const now = this.shownIn(guild);
+    this.shown.set(guild.id, now);
+    for (const id of now) {
+      if (before.has(id)) continue;
+      const channel = this.state.requireChannel(id);
+      const news = !t.startsWith("CHANNEL_") || id !== changed;
+      if (news)
+        this.dispatch(
+          GatewayDispatchEvents.ChannelUpdate,
+          channel,
+          GatewayIntentBits.Guilds,
+        );
+      const holdsThreads = [
+        ChannelType.GuildText,
+        ChannelType.GuildAnnouncement,
+        ChannelType.GuildForum,
+      ].includes(channel.type);
+      if (!holdsThreads || t === GatewayDispatchEvents.ChannelCreate) continue;
+      const threads = [...this.state.channels.values()].filter(
+        (thread) =>
+          "thread_metadata" in thread &&
+          thread.parent_id === id &&
+          !thread.thread_metadata?.archived &&
+          sees(this.state, bot, thread),
       );
+      // A contract run heard no sync for a channel without open threads.
+      if (!threads.length) continue;
+      this.dispatch(
+        GatewayDispatchEvents.ThreadListSync,
+        {
+          guild_id: guild.id,
+          channel_ids: [id],
+          threads,
+          members: threads.flatMap(
+            (thread) => this.state.threadMember(thread.id, bot) ?? [],
+          ),
+        },
+        GatewayIntentBits.Guilds,
+      );
+    }
   }
 
   /** Whether the bot hears `guildId`'s events: it's in the guild, and the guild isn't in an outage. */
@@ -357,10 +485,13 @@ export class Gateway {
   dispatch(t: string, d: unknown, requiredIntent?: number) {
     const guildId = (d as { guild_id?: string } | undefined)?.guild_id;
     if (guildId && !this.hears(guildId)) return;
-    for (const session of this.sessions.values()) {
-      if (requiredIntent && !(session.intents & requiredIntent)) continue;
-      this.send(session, t, d);
-    }
+    const seen = guildId ? this.seenByBot(t, d) : d;
+    if (seen !== undefined)
+      for (const session of this.sessions.values()) {
+        if (requiredIntent && !(session.intents & requiredIntent)) continue;
+        this.send(session, t, seen);
+      }
+    if (guildId) this.syncAccess(this.state.requireGuild(guildId), t, d);
   }
 
   /** Like `dispatch`, with the payload built per session from its intents. */
@@ -395,6 +526,7 @@ export class Gateway {
     const guildId = "guild_id" in channel ? channel.guild_id : undefined;
     const inGuild = !!guildId;
     if (inGuild && !this.hears(guildId)) return;
+    if (!sees(this.state, this.state.bot.id, channel)) return;
     const required = inGuild
       ? GatewayIntentBits.GuildMessages
       : GatewayIntentBits.DirectMessages;

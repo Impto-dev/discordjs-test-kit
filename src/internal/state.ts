@@ -19,6 +19,8 @@ import {
   type APIGuildMember,
   type APIGuildScheduledEvent,
   type APIMessage,
+  type APIOverwrite,
+  type APIPartialEmoji,
   type APIRole,
   type APIStageInstance,
   type APISoundboardSound,
@@ -26,7 +28,7 @@ import {
   type APIStickerItem,
   type APIUser,
   type APIVoiceState,
-  type MessageType,
+  MessageType,
   type RESTPostAPIApplicationCommandsJSONBody,
 } from "discord-api-types/v10";
 import {
@@ -35,6 +37,7 @@ import {
   type MessageFile,
   type MessageParts,
 } from "./attachments.js";
+import { emojiKey } from "./emojis.js";
 import type { Pings } from "./pings.js";
 import { snowflake } from "./snowflake.js";
 
@@ -69,6 +72,8 @@ export interface MessageInput {
   poll?: APIMessage["poll"];
   /** The message this one replies to. */
   replyTo?: string;
+  /** What a message Discord writes by itself is about. */
+  about?: APIMessage["message_reference"];
   /** What this message forwards: a copy of it, and where it came from. */
   forward?: Pick<APIMessage, "message_reference" | "message_snapshots">;
   /** docs.discord.food/resources/message#message-interaction-metadata-structure */
@@ -264,13 +269,15 @@ export class DiscordState extends EventEmitter<{
       unicode_emoji: null,
       position: 0,
       // VIEW_CHANNEL | SEND_MESSAGES | READ_MESSAGE_HISTORY | USE_APPLICATION_COMMANDS, plus
-      // CONNECT | SPEAK so members can join voice, as in a new Discord server (inferred from the
-      // app's defaults, not checked: the default set isn't documented).
+      // EMBED_LINKS | SEND_MESSAGES_IN_THREADS and CONNECT | SPEAK, all of which a new Discord server
+      // gives everyone (the test guild's @everyone). It gives more, which a bot is granted here.
       permissions: String(
         (1n << 10n) |
           (1n << 11n) |
           (1n << 16n) |
           (1n << 31n) |
+          (1n << 14n) |
+          (1n << 38n) |
           (1n << 20n) |
           (1n << 21n),
       ),
@@ -349,8 +356,12 @@ export class DiscordState extends EventEmitter<{
     if (!member.roles.includes(roleId)) member.roles.push(roleId);
   }
 
+  /** Deletes a channel, and the threads in it. */
   deleteChannel(id: string): APIChannel {
     const channel = this.requireChannel(id);
+    for (const thread of [...this.channels.values()])
+      if ("thread_metadata" in thread && thread.parent_id === id)
+        this.deleteChannel(thread.id);
     this.channels.delete(id);
     for (const message of this.messages.get(id) ?? [])
       this.parts.delete(message.id);
@@ -360,6 +371,14 @@ export class DiscordState extends EventEmitter<{
       guild.channelIds = guild.channelIds.filter((c) => c !== id);
     }
     return channel;
+  }
+
+  /** What a channel made in the category `parentId` starts with: the category's overwrites. */
+  private overwritesFrom(parentId?: string): APIOverwrite[] {
+    const parent = parentId ? this.requireChannel(parentId) : undefined;
+    return parent && "permission_overwrites" in parent
+      ? structuredClone(parent.permission_overwrites ?? [])
+      : [];
   }
 
   createCategoryChannel(guildId: string, input: { name: string }): APIChannel {
@@ -391,7 +410,7 @@ export class DiscordState extends EventEmitter<{
       guild_id: guild.id,
       name: input.name,
       position: guild.channelIds.length,
-      permission_overwrites: [],
+      permission_overwrites: this.overwritesFrom(input.parentId),
       parent_id: input.parentId ?? null,
       nsfw: false,
       topic: null,
@@ -598,12 +617,13 @@ export class DiscordState extends EventEmitter<{
   addReaction(
     channelId: string,
     messageId: string,
-    emoji: string,
+    emoji: APIPartialEmoji,
     userId: string,
   ) {
     const message = this.requireMessage(channelId, messageId);
     const reactions = (message.reactions ??= []);
-    let reaction = reactions.find((r) => r.emoji.name === emoji);
+    const key = `${messageId}:${emojiKey(emoji)}`;
+    let reaction = reactions.find((r) => emojiKey(r.emoji) === emojiKey(emoji));
     if (!reaction) {
       reaction = {
         count: 0,
@@ -611,14 +631,14 @@ export class DiscordState extends EventEmitter<{
         me: false,
         me_burst: false,
         burst_colors: [],
-        emoji: { id: null, name: emoji },
+        emoji,
       };
       reactions.push(reaction);
     }
-    const by = this.reactors.get(`${messageId}:${emoji}`) ?? new Set<string>();
+    const by = this.reactors.get(key) ?? new Set<string>();
     if (by.has(userId)) return false;
     by.add(userId);
-    this.reactors.set(`${messageId}:${emoji}`, by);
+    this.reactors.set(key, by);
     reaction.count++;
     reaction.count_details.normal++;
     if (userId === this.bot.id) reaction.me = true;
@@ -628,13 +648,15 @@ export class DiscordState extends EventEmitter<{
   removeReaction(
     channelId: string,
     messageId: string,
-    emoji: string,
+    emoji: APIPartialEmoji,
     userId: string,
   ) {
     const message = this.requireMessage(channelId, messageId);
-    const by = this.reactors.get(`${messageId}:${emoji}`);
+    const by = this.reactors.get(`${messageId}:${emojiKey(emoji)}`);
     if (!by?.delete(userId)) return false;
-    const reaction = message.reactions!.find((r) => r.emoji.name === emoji)!;
+    const reaction = message.reactions!.find(
+      (r) => emojiKey(r.emoji) === emojiKey(emoji),
+    )!;
     reaction.count--;
     reaction.count_details.normal--;
     if (userId === this.bot.id) reaction.me = false;
@@ -644,21 +666,21 @@ export class DiscordState extends EventEmitter<{
   }
 
   /** Removes every reaction on `message`, or only `emoji`'s. False when there was none. */
-  clearReactions(message: APIMessage, emoji?: string) {
+  clearReactions(message: APIMessage, emoji?: APIPartialEmoji) {
     const before = message.reactions?.length ?? 0;
     message.reactions = (message.reactions ?? []).filter(
-      (r) => emoji !== undefined && r.emoji.name !== emoji,
+      (r) => emoji !== undefined && emojiKey(r.emoji) !== emojiKey(emoji),
     );
     for (const key of this.reactors.keys())
       if (
-        key === `${message.id}:${emoji}` ||
+        (emoji && key === `${message.id}:${emojiKey(emoji)}`) ||
         (!emoji && key.startsWith(`${message.id}:`))
       )
         this.reactors.delete(key);
     return message.reactions.length < before;
   }
 
-  /** Who reacted with what, keyed by `${messageId}:${emoji}`. */
+  /** Who reacted with what, keyed by message id and `emojiKey`. */
   readonly reactors = new Map<string, Set<string>>();
 
   /** Serves `file` from the CDN route, and gives its attachment the url. */
@@ -728,6 +750,7 @@ export class DiscordState extends EventEmitter<{
             },
           }
         : {}),
+      ...(input.about ? { message_reference: input.about } : {}),
       ...input.forward,
       flags,
       ...(input.poll ? { poll: input.poll } : {}),
@@ -760,8 +783,13 @@ export class DiscordState extends EventEmitter<{
     };
     this.messages.get(channel.id)!.push(message);
     // docs.discord.food/topics/threads: message_count and total_message_sent count MESSAGE_CREATEs,
-    // though not a forum post's first message, which has the thread's id (contract run 52033176819).
-    if ("thread_metadata" in channel && message.id !== channel.id) {
+    // though not a forum post's first message, which has the thread's id (contract run 52033176819),
+    // nor the one that points at the message a thread started from (contract run 52179681023).
+    if (
+      "thread_metadata" in channel &&
+      message.id !== channel.id &&
+      message.type !== MessageType.ThreadStarterMessage
+    ) {
       const counts = channel as {
         message_count?: number;
         total_message_sent?: number;

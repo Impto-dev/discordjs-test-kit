@@ -201,6 +201,11 @@ export function newMessage(
   const { state } = mock;
   const { body, refused } = read(mock, request.body, NEW[route]);
   if (refused) return { answer: refused };
+  const unembedded =
+    (route === "channel" || route === "forum") &&
+    !mayEmbed(mock, channel) &&
+    isSet(body.embeds);
+  if (unembedded) body.embeds = [];
   const content = (body.content ?? "").trim();
   const embeds = body.embeds ?? [];
   const components = body.components ?? [];
@@ -267,7 +272,9 @@ export function newMessage(
 
   const says = { content, embeds, components, files, stickers };
   if (!forward && isEmpty({ ...says, poll: body.poll }, v2))
-    return { answer: emptyMessage(v2) };
+    return {
+      answer: unembedded ? respond.missingPermissions() : emptyMessage(v2),
+    };
 
   const sent =
     body.enforce_nonce && body.nonce != null
@@ -362,6 +369,9 @@ export function messageEdit(
       ),
     };
   const channel = state.requireChannel(message.channel_id);
+  // Without Embed Links the edit goes through and its embeds don't, as in a new message.
+  if (route === "channel" && isSet(body.embeds) && !mayEmbed(mock, channel))
+    delete body.embeds;
   /**
    * Whether it touches more than flags and pings: only that counts as an edit in the app. A null
    * `embeds` leaves them alone, and a null `components` too, though that one counts.
@@ -495,6 +505,14 @@ export function messageEdit(
     },
   };
 }
+
+/**
+ * Whether the bot has Embed Links in `channel`. Without it, the test guild left the embeds out of a
+ * message with text, which it sent all the same, and out of an edit. A message with nothing else got
+ * 50013 (2026-12-27).
+ */
+const mayEmbed = (mock: DiscordMock, channel: APIChannel) =>
+  !mock.checkBotPerms(channel, Permission.EmbedLinks);
 
 /** What a message's text pings from: Text Displays carry a Components V2 message's. */
 const textsOf = (content: string, components: unknown[]) => [

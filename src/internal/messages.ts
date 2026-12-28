@@ -3,14 +3,17 @@ import {
   ChannelType,
   GatewayDispatchEvents,
   GatewayIntentBits,
+  MessageType,
   type APIChannel,
   type APIMessage,
   type RESTPostAPIChannelMessagesBulkDeleteJSONBody,
 } from "discord-api-types/v10";
 import { reasonOf, recordAudit } from "./audit.js";
+import { emojiKey, reactionEmoji } from "./emojis.js";
 import type { DiscordMock } from "./mock.js";
 import { Permission } from "./payloads.js";
 import { respond, type RestHandler, type RestRequest } from "./rest.js";
+import { archivedAnswer, writeSystemMessage } from "./threads.js";
 
 // Pin, bulk delete and reaction Routes. Sources: discord-api-docs resources/message (Get Channel
 // Pins, Pin Message, Unpin Message, Bulk Delete Messages, Get Reactions, Delete User Reaction,
@@ -23,6 +26,8 @@ const DISCORD_EPOCH = 1420070400000n;
 const TWO_WEEKS_MS = 14 * 24 * 60 * 60 * 1000;
 
 const createdAt = (id: string) => Number((BigInt(id) >> 22n) + DISCORD_EPOCH);
+
+const unknownEmoji = () => respond.error(400, 10014, "Unknown Emoji");
 
 /**
  * Registered before the Model's message Routes: `GET /messages/pins` would otherwise match
@@ -123,6 +128,8 @@ export function registerMessageRoutes(
   const pin = authed((req) => {
     const { refused, channel, message } = target(req, Permission.PinMessages);
     if (refused) return refused;
+    const archived = archivedAnswer(channel);
+    if (archived) return archived;
     if (message.pinned) return respond.noContent();
     if (pinsIn(channel).length >= MAX_PINS)
       return respond.error(
@@ -134,11 +141,18 @@ export function registerMessageRoutes(
     pinnedAt.set(message.id, new Date().toISOString());
     announcePins(channel);
     gateway.dispatchMessage("MESSAGE_UPDATE", message);
+    // The channel then says who pinned it (test guild, 2026-12-27).
+    writeSystemMessage(mock, channel, {
+      type: MessageType.ChannelPinnedMessage,
+      about: { channel_id: channel.id, message_id: message.id },
+    });
     return respond.noContent();
   });
   const unpin = authed((req) => {
     const { refused, channel, message } = target(req, Permission.PinMessages);
     if (refused) return refused;
+    const archived = archivedAnswer(channel);
+    if (archived) return archived;
     if (!message.pinned) return respond.noContent();
     message.pinned = false;
     pinnedAt.delete(message.id);
@@ -246,10 +260,12 @@ export function registerMessageRoutes(
         return respond.missingAccess();
       const { refused, message } = target(req, Permission.ReadMessageHistory);
       if (refused) return refused;
+      const emoji = reactionEmoji(state, message, req.params.emoji!);
+      if (!emoji) return unknownEmoji();
       const after = BigInt(req.query.get("after") ?? 0);
       const limit = Math.min(100, Number(req.query.get("limit") ?? 25));
       const ids = [
-        ...(state.reactors.get(`${message.id}:${req.params.emoji}`) ?? []),
+        ...(state.reactors.get(`${message.id}:${emojiKey(emoji)}`) ?? []),
       ]
         .filter((id) => BigInt(id) > after)
         .sort((a, b) => (BigInt(a) < BigInt(b) ? -1 : 1));
@@ -270,20 +286,11 @@ export function registerMessageRoutes(
         Permission.ManageMessages,
       );
       if (refused) return refused;
-      const emoji = req.params.emoji!;
-      const userId = req.params.userId!;
-      if (state.removeReaction(channel.id, message.id, emoji, userId))
-        announceReaction(
-          GatewayDispatchEvents.MessageReactionRemove,
-          channel,
-          message,
-          {
-            user_id: userId,
-            emoji: { id: null, name: emoji },
-            type: 0,
-            burst: false,
-          },
-        );
+      const denied = archivedAnswer(channel);
+      if (denied) return denied;
+      const emoji = reactionEmoji(state, message, req.params.emoji!);
+      if (!emoji) return unknownEmoji();
+      mock.removeReaction(req.params.userId!, message, emoji);
       return respond.noContent();
     }),
   );
@@ -299,13 +306,14 @@ export function registerMessageRoutes(
         Permission.ManageMessages,
       );
       if (refused) return refused;
-      const emoji = req.params.emoji!;
+      const emoji = reactionEmoji(state, message, req.params.emoji!);
+      if (!emoji) return unknownEmoji();
       if (state.clearReactions(message, emoji))
         announceReaction(
           GatewayDispatchEvents.MessageReactionRemoveEmoji,
           channel,
           message,
-          { emoji: { id: null, name: emoji } },
+          { emoji },
         );
       return respond.noContent();
     }),

@@ -244,7 +244,7 @@ it("refuses to let a member edit or delete someone else's message", async () => 
   const post = alice.post(general, { content: "mine" });
 
   expect(() => bob.editMessage(post, "x")).toThrow("it's not theirs");
-  expect(() => bob.deleteMessage(post)).toThrow("only its author can");
+  expect(() => bob.deleteMessage(post)).toThrow("it needs ManageMessages");
 });
 
 it("locks a thread without archiving it when a moderator with Manage Threads locks it", async () => {

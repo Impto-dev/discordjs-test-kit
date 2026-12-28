@@ -5,7 +5,7 @@ import {
   type APIUser,
 } from "discord-api-types/v10";
 import type { DiscordMock } from "./mock.js";
-import { Permission, computePermissions } from "./payloads.js";
+import { Permission } from "./payloads.js";
 import { respond, type RestHandler } from "./rest.js";
 
 // Typing. Sources: Discord's docs, resources/channel#trigger-typing-indicator ("Returns a 204 empty
@@ -44,28 +44,15 @@ export function registerTypingRoute(
   authed: (handler: RestHandler) => RestHandler,
 ) {
   const { rest, state } = mock;
-  // Seeing the channel is assumed (inferred, not checked). Typing where the bot can't send
-  // messages isn't documented; the contract run got 403 50001 Missing Access.
+  // Typing where the bot can't send messages isn't documented; the contract run got 403 50001 Missing
+  // Access, in a thread too.
   rest.route(
     "POST",
     "/channels/:channelId/typing",
     authed((req) => {
       const channel = state.channels.get(req.params.channelId!);
       if (!channel) return respond.unknownChannel();
-      const denied = mock.checkBotPerms(channel, 0n);
-      if (denied) return denied;
-      if (
-        "guild_id" in channel &&
-        channel.guild_id &&
-        !(
-          computePermissions(
-            state,
-            state.requireGuild(channel.guild_id),
-            state.bot.id,
-            channel,
-          ) & Permission.SendMessages
-        )
-      )
+      if (mock.checkBotPerms(channel, Permission.SendMessages))
         return respond.missingAccess();
       announceTyping(mock, state.bot, channel);
       return respond.noContent();

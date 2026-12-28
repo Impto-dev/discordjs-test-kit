@@ -27,19 +27,28 @@ import {
   type APIMessage,
   type APIMessageComponent,
   type APIModalInteractionResponseCallbackData,
+  type APIOverwrite,
+  type APIPartialEmoji,
   type APIUser,
   type RESTPatchAPIApplicationCommandJSONBody,
   type RESTPostAPICurrentUserCreateDMChannelJSONBody,
   type RESTPostAPIInteractionCallbackJSONBody,
   type RESTPutAPIChannelPermissionJSONBody,
 } from "discord-api-types/v10";
+import { neededIn, permissionsIn, reachesThread } from "./access.js";
 import { messageFile } from "./attachments.js";
-import { reasonOf, recordAudit, registerAuditLogRoutes } from "./audit.js";
+import {
+  auditDeletion,
+  reasonOf,
+  recordAudit,
+  registerAuditLogRoutes,
+} from "./audit.js";
 import { moderateMessage, registerAutoModRoutes } from "./automod.js";
 import {
   overridesFor,
   registerCommandPermissionRoutes,
 } from "./command-permissions.js";
+import { emojiKey, reactionEmoji } from "./emojis.js";
 import { registerExpressionRoutes } from "./expressions.js";
 import { Gateway } from "./gateway.js";
 import { registerGuildSettingsRoutes } from "./guild-settings.js";
@@ -85,6 +94,9 @@ import { registerTemplateRoutes } from "./templates.js";
 import {
   addMentionedToPrivateThread,
   registerThreadRoutes,
+  archivedAnswer,
+  lockedAnswer,
+  unarchive,
 } from "./threads.js";
 import { announceTyping, registerTypingRoute } from "./typing.js";
 import { VoiceServer } from "./voice-server.js";
@@ -363,6 +375,8 @@ export class DiscordMock {
   readonly activity = new EventEmitter<{ change: [] }>();
   /** When the bot last sent a request, got an answer or was sent a dispatch, in runnable time. */
   private lastActivityAt = runnable.now();
+  /** The wait for a quiet bot that members' actions are sharing. */
+  settling: Promise<void> | undefined;
   readonly interactionDeadlineMs: number;
   readonly privilegedIntents: number;
   apiUrl = "";
@@ -537,10 +551,6 @@ export class DiscordMock {
   }
 
   /**
-   * Archive `thread`, as Discord does to an inactive one. docs.discord.food/topics/threads:
-   * archiving sets archive_timestamp and is announced as THREAD_UPDATE with the full channel.
-   */
-  /**
    * A moderator locks `thread`: it stays open, but only MANAGE_THREADS can unarchive it once
    * archived (topics/threads). Announced as THREAD_UPDATE with the full channel.
    */
@@ -557,6 +567,10 @@ export class DiscordMock {
     return record;
   }
 
+  /**
+   * Archive `thread`, as Discord does to an inactive one. docs.discord.food/topics/threads:
+   * archiving sets archive_timestamp and is announced as THREAD_UPDATE with the full channel.
+   */
   archiveThread(thread: APIChannel) {
     const record = this.state.requireChannel(thread.id);
     if (!("thread_metadata" in record) || !record.thread_metadata)
@@ -799,56 +813,44 @@ export class DiscordMock {
       allow: String(perms.allow ?? 0n),
       deny: String(perms.deny ?? 0n),
     };
-    this.syncThreadsOnAccess(channel, () => {
-      const i = overwrites.findIndex((o) => o.id === target.id);
-      if (i === -1) overwrites.push(next);
-      else overwrites[i] = next;
-      this.gateway.dispatch(
-        GatewayDispatchEvents.ChannelUpdate,
-        channel,
-        GatewayIntentBits.Guilds,
-      );
-    });
+    const i = overwrites.findIndex((o) => o.id === target.id);
+    this.replaceOverwrites(
+      channel,
+      i === -1 ? [...overwrites, next] : overwrites.with(i, next),
+    );
   }
 
   /**
-   * Runs `change`; if the bot can see `channel` only after it, sends THREAD_LIST_SYNC with the
-   * channel's active threads the bot can reach and its own thread members (gateway-events
-   * #thread-list-sync: "Sent when the current user gains access to a channel"). Only overwrite
-   * changes run through here: access gained through a role isn't synced yet.
+   * Gives `channel` these overwrites, with a CHANNEL_UPDATE. A category's reach the channels in it that
+   * had the same ones: "If the permissions in the category change, the child channels' permissions will
+   * change too" (topics/permissions#permission-syncing). Each gets its own CHANNEL_UPDATE.
    */
-  private syncThreadsOnAccess(channel: APIChannel, change: () => void) {
-    const guildId = "guild_id" in channel ? channel.guild_id : undefined;
-    const sees = () => !this.checkBotPerms(channel, 0n);
-    const before = sees();
-    change();
-    if (!guildId || before || !sees()) return;
-    const guild = this.state.requireGuild(guildId);
-    const bot = this.state.bot.id;
-    const manages =
-      (computePermissions(this.state, guild, bot, channel) &
-        Permission.ManageThreads) !==
-      0n;
-    const threads = [...this.state.channels.values()].filter(
-      (t) =>
-        "parent_id" in t &&
-        t.parent_id === channel.id &&
-        "thread_metadata" in t &&
-        !t.thread_metadata?.archived &&
-        (t.type !== ChannelType.PrivateThread ||
-          manages ||
-          this.state.threadMember(t.id, bot)),
-    );
+  replaceOverwrites(channel: APIChannel, overwrites: APIOverwrite[]) {
+    const synced =
+      channel.type === ChannelType.GuildCategory
+        ? this.childrenOf(channel).filter((child) =>
+            sameOverwrites(overwritesOf(child), overwritesOf(channel)),
+          )
+        : [];
+    for (const one of [...synced, channel])
+      Object.assign(one, {
+        permission_overwrites: structuredClone(overwrites),
+      });
+    for (const one of [...synced, channel]) this.announceUpdate(one);
+  }
+
+  /** The channels in the category `channel`. */
+  private childrenOf(channel: APIChannel) {
+    return this.state
+      .requireGuild((channel as { guild_id: string }).guild_id)
+      .channelIds.map((id) => this.state.requireChannel(id))
+      .filter((c) => "parent_id" in c && c.parent_id === channel.id);
+  }
+
+  private announceUpdate(channel: APIChannel) {
     this.gateway.dispatch(
-      GatewayDispatchEvents.ThreadListSync,
-      {
-        guild_id: guildId,
-        channel_ids: [channel.id],
-        threads,
-        members: threads.flatMap(
-          (t) => this.state.threadMember(t.id, bot) ?? [],
-        ),
-      },
+      GatewayDispatchEvents.ChannelUpdate,
+      channel,
       GatewayIntentBits.Guilds,
     );
   }
@@ -1089,6 +1091,8 @@ export class DiscordMock {
         this.requireMembership(
           user,
           this.state.requireChannel(message.channel_id),
+          0n,
+          "vote",
         );
         vote(this, user, message, labels);
       },
@@ -1101,21 +1105,68 @@ export class DiscordMock {
       endStage: (channel: APIChannel) => endStage(this, user, channel),
       /** Starts typing in `channel`: TYPING_START. */
       startTyping: (channel: APIChannel) => {
-        this.requireMembership(user, channel);
+        this.requireMembership(user, channel, Permission.SendMessages, "type");
         announceTyping(this, user, channel);
       },
     };
   }
 
-  /** A member deletes their own message, which Discord always allows its author. */
+  /**
+   * A member deletes their own message, or with Manage Messages someone else's, which the audit log
+   * then shows (resources/message#delete-message).
+   */
   private userDeletesMessage(user: APIUser, message: APIMessage) {
     const channel = this.state.requireChannel(message.channel_id);
-    this.requireMembership(user, channel);
-    if (message.author.id !== user.id)
+    this.requireVisibleTo(user, message);
+    const others = message.author.id !== user.id;
+    const { guild } =
+      this.requireMembership(
+        user,
+        channel,
+        others ? Permission.ManageMessages : 0n,
+        `delete ${shown(message)}`,
+      ) ?? {};
+    if (others && !guild)
       throw new Error(
-        `discordjs-test-kit: ${user.username} can't delete ${shown(message)}: only its author can without Manage Messages`,
+        `discordjs-test-kit: ${user.username} can't delete ${shown(message)}: only its author can in a DM`,
       );
+    this.requireUnarchived(user, channel, `delete ${shown(message)}`);
     this.deleteMessage(message);
+    if (others) auditDeletion(this, guild!, message, user.id);
+  }
+
+  /** topics/threads: in an archived thread, nothing is edited, deleted or reacted to. */
+  private requireUnarchived(
+    user: APIUser,
+    channel: APIChannel,
+    action: string,
+  ) {
+    if ("thread_metadata" in channel && channel.thread_metadata?.archived)
+      throw new Error(
+        `discordjs-test-kit: ${user.username} can't ${action}: the thread is archived`,
+      );
+  }
+
+  /**
+   * topics/threads: a new message "will automatically unarchive the thread, unless the thread has been
+   * locked by a moderator"; in a locked one, only those with Manage Threads write.
+   */
+  private userOpensThread(user: APIUser, channel: APIChannel) {
+    this.requireUnlocked(user, channel, "post");
+    if ("thread_metadata" in channel && channel.thread_metadata?.archived)
+      unarchive(this, channel);
+  }
+
+  /** topics/threads: only those with Manage Threads write or edit messages in a locked thread. */
+  private requireUnlocked(user: APIUser, channel: APIChannel, action: string) {
+    if (
+      "thread_metadata" in channel &&
+      channel.thread_metadata?.locked &&
+      !(permissionsIn(this.state, user, channel) & Permission.ManageThreads)
+    )
+      throw new Error(
+        `discordjs-test-kit: ${user.username} can't ${action}: the thread "${(channel as { name?: string }).name}" is locked`,
+      );
   }
 
   /**
@@ -1128,15 +1179,13 @@ export class DiscordMock {
     content: string,
   ) {
     const channel = this.state.requireChannel(message.channel_id);
-    this.requireMembership(user, channel);
+    this.requireMembership(user, channel, 0n, `edit ${shown(message)}`);
     if (message.author.id !== user.id)
       throw new Error(
         `discordjs-test-kit: ${user.username} can't edit ${shown(message)}: it's not theirs`,
       );
-    if ("thread_metadata" in channel && channel.thread_metadata?.archived)
-      throw new Error(
-        `discordjs-test-kit: ${user.username} can't edit ${shown(message)}: the thread is archived`,
-      );
+    this.requireUnarchived(user, channel, `edit ${shown(message)}`);
+    this.requireUnlocked(user, channel, `edit ${shown(message)}`);
     const written = content.trim();
     const updated = this.state.updateMessage(channel.id, message.id, {
       content: written,
@@ -1158,7 +1207,18 @@ export class DiscordMock {
     input: BotMessage,
     id?: string,
   ): APIMessage {
-    this.requireMembership(user, channel);
+    // topics/permissions: SEND_MESSAGES, ATTACH_FILES, EMBED_LINKS, and READ_MESSAGE_HISTORY to reply
+    // (resources/message#create-message). What sees a post's own thread is the forum's Send Messages.
+    this.requireMembership(
+      user,
+      channel,
+      (id === undefined ? Permission.SendMessages : 0n) |
+        (input.files?.length ? Permission.AttachFiles : 0n) |
+        (input.embeds?.length ? Permission.EmbedLinks : 0n) |
+        (input.replyTo ? Permission.ReadMessageHistory : 0n),
+      "post",
+    );
+    this.userOpensThread(user, channel);
     // Types stop these. In JavaScript, a field left out in silence would fail the test for another reason.
     const takes = [
       "content",
@@ -1213,30 +1273,60 @@ export class DiscordMock {
     return message!;
   }
 
-  /**
-   * `user` takes back their reaction: docs.discord.food/gateway/gateway-events#message-reaction-remove,
-   * on the same intents as the add. Nothing happens when they hadn't reacted with it.
-   */
+  /** The emoji a member reacts with: `👍`, `:name:` as they type it, or `<:name:id>`. */
+  private emojiTyped(user: APIUser, message: APIMessage, text: string) {
+    const channel = this.state.requireChannel(message.channel_id);
+    const guild =
+      "guild_id" in channel && channel.guild_id
+        ? this.state.requireGuild(channel.guild_id)
+        : undefined;
+    const own = [...(guild?.emojis.values() ?? [])].find(
+      ({ name }) => `:${name}:` === text,
+    );
+    const emoji = reactionEmoji(
+      this.state,
+      message,
+      own ? `${own.name}:${own.id}` : text,
+    );
+    if (!emoji)
+      throw new Error(
+        `discordjs-test-kit: ${user.username} can't react with ${quote(text)}: it isn't an emoji. For a server's own, pass the emoji addEmoji returned, or ":name:"`,
+      );
+    return emoji;
+  }
+
   private userRemovesReaction(
     user: APIUser,
     message: APIMessage,
-    emoji: string,
+    typed: string,
   ) {
     const channel = this.state.requireChannel(message.channel_id);
-    this.requireMembership(user, channel);
-    if (
-      !this.state.removeReaction(message.channel_id, message.id, emoji, user.id)
-    )
+    this.requireMembership(user, channel, 0n, "take back a reaction");
+    this.requireUnarchived(user, channel, "take back a reaction");
+    this.removeReaction(
+      user.id,
+      message,
+      this.emojiTyped(user, message, typed),
+    );
+  }
+
+  /**
+   * Takes away `userId`'s reaction: docs.discord.food/gateway/gateway-events#message-reaction-remove,
+   * on the same intents as the add. Nothing happens when they hadn't reacted with it.
+   */
+  removeReaction(userId: string, message: APIMessage, emoji: APIPartialEmoji) {
+    const channel = this.state.requireChannel(message.channel_id);
+    if (!this.state.removeReaction(channel.id, message.id, emoji, userId))
       return;
     const guildId = "guild_id" in channel ? channel.guild_id : undefined;
     this.gateway.dispatch(
       GatewayDispatchEvents.MessageReactionRemove,
       {
-        user_id: user.id,
+        user_id: userId,
         channel_id: channel.id,
         message_id: message.id,
         ...(guildId ? { guild_id: guildId } : {}),
-        emoji: { id: null, name: emoji },
+        emoji,
         type: 0,
         burst: false,
       },
@@ -1246,12 +1336,31 @@ export class DiscordMock {
     );
   }
 
-  private userReacts(user: APIUser, message: APIMessage, emoji: string) {
+  private userReacts(user: APIUser, message: APIMessage, typed: string) {
     const channel = this.state.requireChannel(message.channel_id);
-    const member = this.requireMembership(user, channel)?.member;
-    if (!this.state.addReaction(message.channel_id, message.id, emoji, user.id))
-      return;
+    this.requireVisibleTo(user, message);
+    const emoji = this.emojiTyped(user, message, typed);
+    this.requireMembership(
+      user,
+      channel,
+      reactionNeeds(message, emoji),
+      "react",
+    );
+    this.requireUnarchived(user, channel, "react");
+    this.addReaction(user, message, emoji);
+  }
+
+  private addReaction(
+    user: APIUser,
+    message: APIMessage,
+    emoji: APIPartialEmoji,
+  ) {
+    const channel = this.state.requireChannel(message.channel_id);
+    if (!this.state.addReaction(channel.id, message.id, emoji, user.id)) return;
     const guildId = "guild_id" in channel ? channel.guild_id : undefined;
+    const member = guildId
+      ? this.state.requireGuild(guildId).members.get(user.id)
+      : undefined;
     // docs.discord.food/gateway/gateway-events#message-reaction-add; GUILD_MESSAGE_REACTIONS
     // in guilds, DIRECT_MESSAGE_REACTIONS in DMs.
     this.gateway.dispatch(
@@ -1263,7 +1372,7 @@ export class DiscordMock {
         message_author_id: message.author.id,
         ...(guildId ? { guild_id: guildId } : {}),
         ...(member ? { member } : {}),
-        emoji: { id: null, name: emoji },
+        emoji,
         type: 0,
         burst: false,
       },
@@ -1284,7 +1393,8 @@ export class DiscordMock {
   ) {
     if (forum.type !== ChannelType.GuildForum)
       throw new Error(`discordjs-test-kit: ${forum.id} isn't a forum`);
-    this.requireMembership(user, forum);
+    // Start Thread in Forum or Media Channel: SEND_MESSAGES.
+    this.requireMembership(user, forum, Permission.SendMessages, "post");
     const available = forum.available_tags ?? [];
     const appliedTags = tags.map((name) => {
       const tag = available.find((t) => t.name === name);
@@ -1415,6 +1525,15 @@ export class DiscordMock {
     shownName: string,
   ) {
     if (!guild) return;
+    // topics/permissions, USE_APPLICATION_COMMANDS: "Allows members to use application commands,
+    // including slash commands and context menu commands". Buttons and menus don't name it.
+    this.requireMembership(
+      user,
+      channel,
+      Permission.UseApplicationCommands,
+      `use ${shownName}`,
+    );
+    this.requireUnarchived(user, channel, `use ${shownName}`);
     // A command-level override for this very member decides, over default_member_permissions
     // (change-log, "Upcoming Application Command Permission Changes"). Role, @everyone, channel
     // and app-level overrides aren't enforced: their precedence is only in a flowchart image.
@@ -1845,9 +1964,15 @@ export class DiscordMock {
   /**
    * `channel`'s server and `user`'s member record in it, or undefined in a DM. A non-member can't see a
    * server's channels at all (Discord answers 50001 Missing Access), so the World refuses the
-   * action rather than let a test act as someone the bot would never hear from.
+   * action rather than let a test act as someone the bot would never hear from. The same goes for a
+   * channel they can't view, or one where they lack a permission of `needed` for what they `do`.
    */
-  requireMembership(user: APIUser, channel: APIChannel) {
+  requireMembership(
+    user: APIUser,
+    channel: APIChannel,
+    needed = 0n,
+    action = "do anything",
+  ) {
     if (!("guild_id" in channel) || !channel.guild_id) return undefined;
     const guild = this.state.requireGuild(channel.guild_id);
     const member = guild.members.get(user.id);
@@ -1856,18 +1981,27 @@ export class DiscordMock {
         `discordjs-test-kit: ${user.username} isn't a member of ${guild.name}`,
       );
     requireAcceptedRules(guild, user);
-    // topics/threads: a private thread is visible only to its members and to MANAGE_THREADS.
-    if (
-      channel.type === ChannelType.PrivateThread &&
-      !this.state.threadMember(channel.id, user.id) &&
-      !(
-        computePermissions(this.state, guild, user.id, channel) &
-        Permission.ManageThreads
-      )
-    )
+    const place = `#${(channel as { name?: string }).name}`;
+    const held = permissionsIn(this.state, user, channel);
+    if (!(held & Permission.ViewChannel))
+      throw new Error(
+        `discordjs-test-kit: ${user.username} can't ${action} in ${place}: they can't see it without View Channel`,
+      );
+    if (!reachesThread(this.state, user.id, channel))
       throw new Error(
         `discordjs-test-kit: ${user.username} isn't in the private thread "${(channel as { name?: string }).name}"; the bot adds them with thread.members.add`,
       );
+    const missing = neededIn(channel, needed) & ~held;
+    if (missing) {
+      const until = member.communication_disabled_until;
+      const why =
+        until && Date.parse(until) > Date.now()
+          ? `they're timed out until ${until}`
+          : `it needs ${permissionNames(missing)}`;
+      throw new Error(
+        `discordjs-test-kit: ${user.username} can't ${action} in ${place}: ${why}`,
+      );
+    }
     return { guild, member };
   }
 
@@ -2239,8 +2373,8 @@ export class DiscordMock {
     // "Setting `lock_permissions` additionally requires `MANAGE_ROLES`" (Discord's docs, same
     // endpoint); its 50013 is checked (contract run 50176028324).
     // The sorting conventions "are not required or enforced by the API", so positions are stored
-    // as sent. MANAGE_CHANNELS is checked on each channel, and an unknown or foreign channel is
-    // 10003; both are inferred, not checked.
+    // as sent. The permissions count guild-wide: the test guild let the bot move a channel it can't
+    // view (2026-12-27). An unknown or foreign channel answering 10003 is inferred, not checked.
     rest.route(
       "PATCH",
       "/guilds/:guildId/channels",
@@ -2254,6 +2388,7 @@ export class DiscordMock {
           lock_permissions?: boolean | null;
           parent_id?: string | null;
         }[];
+        const held = computePermissions(state, guild, state.bot.id);
         const changes = [];
         for (const entry of entries) {
           const channel = entry.id ? state.channels.get(entry.id) : undefined;
@@ -2263,12 +2398,10 @@ export class DiscordMock {
             channel.guild_id !== guild.id
           )
             return respond.unknownChannel();
-          const denied = this.checkBotPerms(
-            channel,
+          const needed =
             Permission.ManageChannels |
-              (entry.lock_permissions ? Permission.ManageRoles : 0n),
-          );
-          if (denied) return denied;
+            (entry.lock_permissions ? Permission.ManageRoles : 0n);
+          if ((held & needed) !== needed) return respond.missingPermissions();
           const parent =
             typeof entry.parent_id === "string"
               ? state.channels.get(entry.parent_id)
@@ -2289,21 +2422,9 @@ export class DiscordMock {
           };
           if (entry.position != null) target.position = entry.position;
           if ("parent_id" in entry) target.parent_id = parent?.id ?? null;
-          if (
-            entry.lock_permissions &&
-            parent &&
-            "permission_overwrites" in parent
-          )
-            Object.assign(channel, {
-              permission_overwrites: structuredClone(
-                parent.permission_overwrites ?? [],
-              ),
-            });
-          this.gateway.dispatch(
-            GatewayDispatchEvents.ChannelUpdate,
-            channel,
-            GatewayIntentBits.Guilds,
-          );
+          if (entry.lock_permissions && parent)
+            this.replaceOverwrites(channel, overwritesOf(parent));
+          else this.announceUpdate(channel);
         }
         return respond.noContent();
       }),
@@ -2402,12 +2523,15 @@ export class DiscordMock {
             "bitrate",
           ]),
           ...(parent ? { parent_id: parent.id } : {}),
-          permission_overwrites: overwrites.map((o) => ({
-            id: o.id,
-            type: o.type,
-            allow: o.allow ?? "0",
-            deny: o.deny ?? "0",
-          })),
+          // Without any, or with an empty list, it starts with its category's (test guild, 2026-12-27).
+          permission_overwrites: overwrites.length
+            ? overwrites.map((o) => ({
+                id: o.id,
+                type: o.type,
+                allow: o.allow ?? "0",
+                deny: o.deny ?? "0",
+              }))
+            : structuredClone(parent ? overwritesOf(parent) : []),
         });
         this.gateway.dispatch(
           GatewayDispatchEvents.ChannelCreate,
@@ -2452,12 +2576,21 @@ export class DiscordMock {
             },
             GatewayIntentBits.Guilds,
           );
-        else
+        else {
           this.gateway.dispatch(
             GatewayDispatchEvents.ChannelDelete,
             channel,
             GatewayIntentBits.Guilds,
           );
+          // resources/channel#deleteclose-channel: "Deleting a category does not delete its child
+          // channels; they will have their parent_id removed and a Channel Update Gateway event will
+          // fire for each of them."
+          if (channel.type === ChannelType.GuildCategory)
+            for (const child of this.childrenOf(channel)) {
+              Object.assign(child, { parent_id: null });
+              this.announceUpdate(child);
+            }
+        }
         return respond.json(channel);
       }),
     );
@@ -2514,49 +2647,33 @@ export class DiscordMock {
             parent.guild_id !== guild.id)
         )
           return respond.invalidFormBody();
-        if (overwrites) {
-          // Read as either: what the bot holds guild-wide, or in the parent (inferred, not checked).
-          const held =
-            computePermissions(state, guild, state.bot.id) |
-            computePermissions(state, guild, state.bot.id, parent);
-          const managesRolesHere = (channel.permission_overwrites ?? []).some(
-            (o) =>
-              BigInt(o.allow) & Permission.ManageRoles &&
-              (o.id === state.bot.id ||
-                guild.members.get(state.bot.id)?.roles.includes(o.id)),
-          );
-          const beyond = overwrites.some(
-            (o) => BigInt(o.allow ?? 0) & ~held || BigInt(o.deny ?? 0) & ~held,
-          );
-          if (beyond && !managesRolesHere) return respond.missingPermissions();
-        }
+        const next = overwrites?.map((o) => ({
+          id: o.id,
+          type: o.type,
+          allow: o.allow ?? "0",
+          deny: o.deny ?? "0",
+        }));
+        if (
+          next &&
+          this.changesUnheld(channel, next, {
+            category: "parent_id" in body ? parent : undefined,
+            orInServer: true,
+          })
+        )
+          return respond.missingPermissions();
         const lockTo =
-          body.lock_permissions && parent && "permission_overwrites" in parent
-            ? structuredClone(parent.permission_overwrites ?? [])
+          body.lock_permissions && parent
+            ? structuredClone(overwritesOf(parent))
             : undefined;
         Object.assign(channel, {
           ...pick(body, ["name", "topic", "nsfw", "rate_limit_per_user"]),
           ...("parent_id" in body ? { parent_id: parent?.id ?? null } : {}),
-          // No doc lists lock_permissions on Modify Channel (discord.js's setParent sends it). The
-          // sync, as Modify Guild Channel Positions describes it, is inferred, not checked.
-          ...(overwrites
-            ? {
-                permission_overwrites: overwrites.map((o) => ({
-                  id: o.id,
-                  type: o.type,
-                  allow: o.allow ?? "0",
-                  deny: o.deny ?? "0",
-                })),
-              }
-            : lockTo
-              ? { permission_overwrites: lockTo }
-              : {}),
         });
-        this.gateway.dispatch(
-          GatewayDispatchEvents.ChannelUpdate,
-          channel,
-          GatewayIntentBits.Guilds,
-        );
+        // No doc lists lock_permissions on Modify Channel (discord.js's setParent sends it). The
+        // sync, as Modify Guild Channel Positions describes it, is inferred, not checked.
+        const replaced = next ?? lockTo;
+        if (replaced) this.replaceOverwrites(channel, replaced);
+        else this.announceUpdate(channel);
         return respond.json(channel);
       }),
     );
@@ -2576,11 +2693,14 @@ export class DiscordMock {
         const body = req.body as
           | RESTPutAPIChannelPermissionJSONBody
           | undefined;
-        const requested = BigInt(body?.allow ?? 0) | BigInt(body?.deny ?? 0);
-        if (
-          requested & ~this.permissionsToGrant(channel) &&
-          !this.hasManageRolesOverwrite(channel)
-        )
+        const next = {
+          id: req.params.overwriteId!,
+          type: body?.type ?? 0,
+          allow: String(body?.allow ?? 0),
+          deny: String(body?.deny ?? 0),
+        };
+        const others = overwritesOf(channel).filter(({ id }) => id !== next.id);
+        if (this.changesUnheld(channel, [...others, next]))
           return respond.missingPermissions();
         this.setOverwrite(
           channel,
@@ -2612,14 +2732,10 @@ export class DiscordMock {
         const i =
           overwrites?.findIndex((o) => o.id === req.params.overwriteId) ?? -1;
         if (i === -1) return respond.error(404, 10009, "Unknown Overwrite");
-        this.syncThreadsOnAccess(channel, () => {
-          overwrites!.splice(i, 1);
-          this.gateway.dispatch(
-            GatewayDispatchEvents.ChannelUpdate,
-            channel,
-            GatewayIntentBits.Guilds,
-          );
-        });
+        const left = overwrites!.toSpliced(i, 1);
+        if (this.changesUnheld(channel, left))
+          return respond.missingPermissions();
+        this.replaceOverwrites(channel, left);
         return respond.noContent();
       }),
     );
@@ -2650,23 +2766,10 @@ export class DiscordMock {
           return respond.error(403, 50007, "Cannot send messages to this user");
         // topics/threads: "Sending a message will automatically unarchive the thread, unless the
         // thread has been locked by a moderator"; a locked one only unarchives with MANAGE_THREADS.
-        // The 50083 for a locked one is inferred, not checked.
-        const meta =
-          "thread_metadata" in channel ? channel.thread_metadata : undefined;
-        if (meta?.archived) {
-          if (
-            meta.locked &&
-            this.checkBotPerms(channel, Permission.ManageThreads)
-          )
-            return respond.error(400, 50083, "Thread is archived");
-          meta.archived = false;
-          meta.archive_timestamp = new Date().toISOString();
-          this.gateway.dispatch(
-            GatewayDispatchEvents.ThreadUpdate,
-            channel,
-            GatewayIntentBits.Guilds,
-          );
-        }
+        const locked = lockedAnswer(this, channel);
+        if (locked) return locked;
+        if ("thread_metadata" in channel && channel.thread_metadata?.archived)
+          unarchive(this, channel);
         return respond.json({ ...post(), ...nonce });
       }),
     );
@@ -2702,7 +2805,14 @@ export class DiscordMock {
       "PATCH",
       "/channels/:channelId/messages/:messageId",
       authed((req) => {
-        const message = this.historyIn(req.params.channelId!).find(
+        const channel = state.channels.get(req.params.channelId!);
+        if (!channel) return respond.unknownChannel();
+        const denied =
+          this.checkBotPerms(channel, 0n) ??
+          lockedAnswer(this, channel) ??
+          archivedAnswer(channel);
+        if (denied) return denied;
+        const message = this.historyIn(channel).find(
           (m) => m.id === req.params.messageId,
         );
         if (!message) return respond.unknownMessage();
@@ -2738,21 +2848,21 @@ export class DiscordMock {
             50003,
             "Cannot execute action on a DM channel",
           );
-        if (others) {
-          const denied = this.checkBotPerms(channel, Permission.ManageMessages);
-          if (denied) return denied;
-        }
+        const denied =
+          this.checkBotPerms(
+            channel,
+            others ? Permission.ManageMessages : 0n,
+          ) ?? archivedAnswer(channel);
+        if (denied) return denied;
         this.deleteMessage(message);
-        // Deleting someone else's message is a MESSAGE_DELETE audit log entry, its target the
-        // author; your own isn't logged. These entries merge on Discord: not modelled.
         if (others && "guild_id" in channel && channel.guild_id)
-          recordAudit(this, state.requireGuild(channel.guild_id), {
-            action_type: AuditLogEvent.MessageDelete,
-            user_id: state.bot.id,
-            target_id: message.author.id,
-            options: { channel_id: channel.id, count: "1" },
-            reason: reasonOf(req),
-          });
+          auditDeletion(
+            this,
+            state.requireGuild(channel.guild_id),
+            message,
+            state.bot.id,
+            reasonOf(req),
+          );
         return respond.noContent();
       }),
     );
@@ -2790,15 +2900,14 @@ export class DiscordMock {
           (m) => m.id === req.params.messageId,
         );
         if (!message) return respond.unknownMessage();
-        const emoji = req.params.emoji!;
-        const first = !message.reactions?.some((r) => r.emoji.name === emoji);
-        const denied = this.checkBotPerms(
-          channel,
-          Permission.ReadMessageHistory |
-            (first ? Permission.AddReactions : 0n),
-        );
+        const emoji = reactionEmoji(state, message, req.params.emoji!);
+        const denied =
+          this.checkBotPerms(channel, reactionNeeds(message, emoji)) ??
+          archivedAnswer(channel);
         if (denied) return denied;
-        this.userReacts(state.bot, message, emoji);
+        // "or the request will fail with 10014: Unknown Emoji".
+        if (!emoji) return respond.error(400, 10014, "Unknown Emoji");
+        this.addReaction(state.bot, message, emoji);
         return respond.noContent();
       }),
     );
@@ -2814,30 +2923,19 @@ export class DiscordMock {
           (m) => m.id === req.params.messageId,
         );
         if (!message) return respond.unknownMessage();
-        const emoji = req.params.emoji!;
-        if (state.removeReaction(channel.id, message.id, emoji, state.bot.id)) {
-          const guildId = "guild_id" in channel ? channel.guild_id : undefined;
-          this.gateway.dispatch(
-            GatewayDispatchEvents.MessageReactionRemove,
-            {
-              user_id: state.bot.id,
-              channel_id: channel.id,
-              message_id: message.id,
-              ...(guildId ? { guild_id: guildId } : {}),
-              emoji: { id: null, name: emoji },
-              type: 0,
-              burst: false,
-            },
-            guildId
-              ? GatewayIntentBits.GuildMessageReactions
-              : GatewayIntentBits.DirectMessageReactions,
-          );
-        }
+        const denied =
+          this.checkBotPerms(channel, 0n) ?? archivedAnswer(channel);
+        if (denied) return denied;
+        const emoji = reactionEmoji(state, message, req.params.emoji!);
+        if (!emoji) return respond.error(400, 10014, "Unknown Emoji");
+        this.removeReaction(state.bot.id, message, emoji);
         return respond.noContent();
       }),
     );
 
-    // docs.discord.food/resources/channel#list-guild-active-threads. Thread members aren't modelled.
+    // docs.discord.food/resources/channel#list-guild-active-threads: the threads and, for each the bot
+    // is in, its member. The test guild left out a private thread the bot had left, and listed the
+    // public ones of a channel it couldn't view (2026-12-27).
     rest.route(
       "GET",
       "/guilds/:guildId/threads/active",
@@ -2849,10 +2947,16 @@ export class DiscordMock {
             (c) =>
               "thread_metadata" in c &&
               c.guild_id === req.params.guildId &&
-              !c.thread_metadata?.archived,
+              !c.thread_metadata?.archived &&
+              reachesThread(state, state.bot.id, c),
           )
           .sort((a, b) => (BigInt(b.id) > BigInt(a.id) ? 1 : -1));
-        return respond.json({ threads, members: [] });
+        return respond.json({
+          threads,
+          members: threads.flatMap(
+            (t) => state.threadMember(t.id, state.bot.id) ?? [],
+          ),
+        });
       }),
     );
 
@@ -3290,7 +3394,6 @@ export class DiscordMock {
     );
   }
 
-  /** VIEW_CHANNEL first: without it "other channel permissions are effectively ignored" (docs.discord.food/topics/permissions). */
   /**
    * `message` as REST returns it. Without the Message Content intent turned on in the Developer
    * Portal, Discord empties "fields that expose message content across Discord's APIs"
@@ -3311,14 +3414,42 @@ export class DiscordMock {
     return withoutContent(message);
   }
 
-  /** What the bot holds in the guild, or in the channel's category when it has one. */
-  private permissionsToGrant(channel: APIChannel): bigint {
+  /**
+   * Whether going from `channel`'s overwrites to `next` changes a permission the bot may not grant: one
+   * it lacks in the category, or in the server without one. Only what changes counts: the test guild
+   * took an overwrite that kept a denied permission the bot lacked in the category, and refused one
+   * that lifted it and the deletion of the overwrite that held it. Modify Channel did take all of them,
+   * from a bot that held the permission in the server, hence `orInServer` (2026-12-27).
+   */
+  private changesUnheld(
+    channel: APIChannel,
+    next: APIOverwrite[],
+    {
+      category,
+      orInServer = false,
+    }: { category?: APIChannel | undefined; orInServer?: boolean } = {},
+  ): boolean {
     const guild = this.state.requireGuild(
       (channel as { guild_id: string }).guild_id,
     );
     const parentId = "parent_id" in channel ? channel.parent_id : null;
-    const parent = parentId ? this.state.channels.get(parentId) : undefined;
-    return computePermissions(this.state, guild, this.state.bot.id, parent);
+    const parent =
+      category ?? (parentId ? this.state.channels.get(parentId) : undefined);
+    const bot = this.state.bot.id;
+    const held =
+      computePermissions(this.state, guild, bot, parent) |
+      (orInServer ? computePermissions(this.state, guild, bot) : 0n);
+    const before = overwritesOf(channel);
+    const changed = [...before, ...next].reduce((bits, { id }) => {
+      const a = before.find((o) => o.id === id);
+      const b = next.find((o) => o.id === id);
+      return (
+        bits |
+        (BigInt(a?.allow ?? 0) ^ BigInt(b?.allow ?? 0)) |
+        (BigInt(a?.deny ?? 0) ^ BigInt(b?.deny ?? 0))
+      );
+    }, 0n);
+    return (changed & ~held) !== 0n && !this.hasManageRolesOverwrite(channel);
   }
 
   /** Whether an overwrite in `channel`, for the bot or one of its roles, allows Manage Roles. */
@@ -3338,6 +3469,10 @@ export class DiscordMock {
     );
   }
 
+  /**
+   * The refusal the bot gets in `channel` without `needed`. VIEW_CHANNEL first: without it "other
+   * channel permissions are effectively ignored" (docs.discord.food/topics/permissions).
+   */
   checkBotPerms(channel: APIChannel, needed: bigint) {
     if (!("guild_id" in channel) || !channel.guild_id) return undefined;
     const guild = this.state.requireGuild(channel.guild_id);
@@ -3347,9 +3482,16 @@ export class DiscordMock {
       this.state.bot.id,
       channel,
     );
-    if (!(perms & Permission.ViewChannel)) return respond.missingAccess();
-    if ((perms & needed) !== needed) return respond.missingPermissions();
-    return undefined;
+    if (
+      !(perms & Permission.ViewChannel) ||
+      !reachesThread(this.state, this.state.bot.id, channel)
+    )
+      return respond.missingAccess();
+    const missing = neededIn(channel, needed) & ~perms;
+    // The test guild answers a missing Send Messages in Threads as if the thread weren't there.
+    if (missing & Permission.SendMessagesInThreads)
+      return respond.missingAccess();
+    return missing ? respond.missingPermissions() : undefined;
   }
 }
 
@@ -3362,6 +3504,31 @@ export async function createDiscordMock(
 ): Promise<DiscordMock> {
   return new DiscordMock(options).listen();
 }
+
+/**
+ * docs.discord.food/resources/message#create-reaction: READ_MESSAGE_HISTORY, plus ADD_REACTIONS when
+ * nobody has reacted with this emoji yet.
+ */
+const reactionNeeds = (message: APIMessage, emoji?: APIPartialEmoji) =>
+  Permission.ReadMessageHistory |
+  (emoji &&
+  message.reactions?.some((r) => emojiKey(r.emoji) === emojiKey(emoji))
+    ? 0n
+    : Permission.AddReactions);
+
+const overwritesOf = (channel: APIChannel): APIOverwrite[] =>
+  "permission_overwrites" in channel
+    ? (channel.permission_overwrites ?? [])
+    : [];
+
+/** Whether both lists allow and deny the same, in any order. */
+const sameOverwrites = (a: APIOverwrite[], b: APIOverwrite[]) =>
+  a.length === b.length &&
+  a.every((one) =>
+    b.some(
+      (o) => o.id === one.id && o.allow === one.allow && o.deny === one.deny,
+    ),
+  );
 
 /** The fields of `body` named in `keys` that it has. */
 function pick(body: Record<string, unknown>, keys: string[]) {

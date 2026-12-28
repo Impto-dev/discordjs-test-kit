@@ -4,6 +4,7 @@ import {
   AuditLogEvent,
   ChannelType,
   GatewayIntentBits,
+  MessageType,
   type APIMessage,
   type APIUser,
 } from "discord-api-types/v10";
@@ -302,7 +303,8 @@ export interface Member<G extends string = string> extends Handle<"member", G> {
     post: UserMessage & { title: string; tags?: string[] | undefined },
   ): { thread: Thread<G>; message: Message<G> };
   /**
-   * Reacts to `message` with a unicode emoji. The bot hears `messageReactionAdd` with
+   * Reacts to `message`, with an emoji or with one of the server's own: the emoji `addEmoji` returned,
+   * or its name as typed in the app, `":pog:"`. The bot hears `messageReactionAdd` with
    * GuildMessageReactions.
    * @example
    * ```ts
@@ -310,9 +312,9 @@ export interface Member<G extends string = string> extends Handle<"member", G> {
    * await discord.waitForDM(alice, "You're verified");
    * ```
    */
-  react(message: Message<G>, emoji: string): void;
+  react(message: Message<G>, emoji: string | Emoji<G>): void;
   /** Takes back their reaction to `message`; the bot hears `messageReactionRemove`. */
-  unreact(message: Message<G>, emoji: string): void;
+  unreact(message: Message<G>, emoji: string | Emoji<G>): void;
   /**
    * Votes in the poll on `message` for the answer labelled `answer`, or several where the poll
    * allows it. The bot hears `messagePollVoteAdd` with GuildMessagePolls. Voting again needs `unvote`
@@ -395,7 +397,8 @@ export interface Member<G extends string = string> extends Handle<"member", G> {
    */
   editMessage(message: Message<G>, content: string): void;
   /**
-   * Deletes their own `message`, announced to the bot as MESSAGE_DELETE.
+   * Deletes `message`, announced to the bot as MESSAGE_DELETE. Someone else's needs Manage Messages,
+   * and the audit log then shows who deleted it.
    * @example
    * ```ts
    * const message = alice.post(generalChannel, { content: "oops" });
@@ -572,6 +575,16 @@ interface Joining<G extends string> {
 }
 
 const FIND_TIMEOUT_MS = 2000;
+
+/** What Discord writes by itself, in the name of whoever caused it. No bot sent these. */
+const BY_DISCORD = [
+  MessageType.RecipientAdd,
+  MessageType.RecipientRemove,
+  MessageType.ChannelNameChange,
+  MessageType.ChannelPinnedMessage,
+  MessageType.ThreadCreated,
+  MessageType.ThreadStarterMessage,
+];
 
 /**
  * A fake Discord for one test. Build the server, `start` your bot, act as members, then read what
@@ -956,7 +969,12 @@ class Discord {
    * @example discord.deny(staffChannel, "everyone", Permission.ViewChannel);
    */
   deny<G extends string>(
-    channel: TextChannel<G> | Forum<G> | Category<G>,
+    channel:
+      | TextChannel<G>
+      | VoiceChannel<G>
+      | StageChannel<G>
+      | Forum<G>
+      | Category<G>,
     who: Member<NoInfer<G>> | Role<NoInfer<G>> | "bot" | "everyone",
     permission: bigint,
   ): void {
@@ -969,7 +987,12 @@ class Discord {
    * @example discord.allow(staffChannel, mods, Permission.ViewChannel);
    */
   allow<G extends string>(
-    channel: TextChannel<G> | Forum<G> | Category<G>,
+    channel:
+      | TextChannel<G>
+      | VoiceChannel<G>
+      | StageChannel<G>
+      | Forum<G>
+      | Category<G>,
     who: Member<NoInfer<G>> | Role<NoInfer<G>> | "bot" | "everyone",
     permission: bigint,
   ): void {
@@ -1298,6 +1321,7 @@ class Discord {
   ): Promise<APIMessage> {
     const wanted = (m: APIMessage) =>
       m.channel_id === channelId &&
+      !BY_DISCORD.includes(m.type) &&
       matches(readable(m), text, { partial: true });
     const match = this.mock
       .messagesIn(channelId)
@@ -1494,10 +1518,14 @@ class MemberActor {
    * A member reads a message before using its components, and types a command after reading the
    * last answer, so the bot has finished what it does after sending it, such as starting a component
    * collector or saving what the command started. A bot still busy after the idle wait gets the
-   * action anyway, as a member wouldn't wait forever.
+   * action anyway, as a member wouldn't wait forever. Actions started together wait together: each
+   * with its own wait, the first would keep the bot busy and the others would land after it's done.
    */
-  private async botSettled() {
-    await this.mock.waitForIdle({ quietMs: this.quietTimeMs }).catch(() => {});
+  private botSettled() {
+    return (this.mock.settling ??= this.mock
+      .waitForIdle({ quietMs: this.quietTimeMs })
+      .catch(() => {})
+      .finally(() => (this.mock.settling = undefined)));
   }
 
   /** The visible reply to an action, filling and submitting the form first when the bot opens one. */
@@ -1545,12 +1573,12 @@ class MemberActor {
     this.actor().deleteOwnMessage(message);
   }
 
-  react(message: APIMessage, emoji: string): void {
-    this.actor().react(message, emoji);
+  react(message: APIMessage, emoji: string | Emoji): void {
+    this.actor().react(message, emojiText(emoji));
   }
 
-  unreact(message: APIMessage, emoji: string): void {
-    this.actor().unreact(message, emoji);
+  unreact(message: APIMessage, emoji: string | Emoji): void {
+    this.actor().unreact(message, emojiText(emoji));
   }
 
   vote(message: APIMessage, answer: string | string[]): void {
@@ -1710,7 +1738,12 @@ class MemberActor {
   ): string {
     this.markAction();
     const where = this.mock.state.requireChannel(channel.id);
-    this.mock.requireMembership(this.user(), where);
+    this.mock.requireMembership(
+      this.user(),
+      where,
+      Permission.CreateInstantInvite,
+      "create an invite",
+    );
     return createInvite(this.mock, where, this.user(), {
       max_uses: options.maxUses,
     }).code;
@@ -1911,6 +1944,10 @@ class MemberActor {
     return guild;
   }
 }
+
+/** An emoji as the bot names it in a request. */
+const emojiText = (emoji: string | Emoji) =>
+  typeof emoji === "string" ? emoji : `${emoji.name}:${emoji.id}`;
 
 /** Handles become the ids Discord sends for user, role and channel options; files stay files. */
 function optionIds(options: Record<string, OptionValue>) {
