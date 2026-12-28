@@ -1,4 +1,4 @@
-import { ComponentType } from "discord-api-types/v10";
+import { ChannelType, ComponentType } from "discord-api-types/v10";
 import type { RestResponse } from "./rest.js";
 
 // Discord's length and count limits, and the form error it answers past them.
@@ -73,12 +73,15 @@ export function choicesLimitError(body: unknown): RestResponse | undefined {
 
 // resources/channel#start-thread-from-message and #modify-channel-json-params-thread: a thread's
 // name is 1-100 characters. Discord doesn't trim it here as far as the docs say; untrimmed is inferred.
-export function threadNameError(name: unknown): RestResponse | undefined {
+export function threadNameError(
+  name: unknown,
+  field = "name",
+): RestResponse | undefined {
   if (typeof name !== "string") return undefined;
   if (name.length >= 1 && name.length <= 100) return undefined;
   return formError([
     {
-      path: ["name"],
+      path: [field],
       message:
         name.length > 100
           ? "Must be 100 or fewer in length."
@@ -93,6 +96,12 @@ export function channelEditError(body: {
   name?: unknown;
   topic?: unknown;
   rate_limit_per_user?: unknown;
+  position?: unknown;
+  user_limit?: unknown;
+  bitrate?: unknown;
+  rtc_region?: unknown;
+  video_quality_mode?: unknown;
+  type?: unknown;
 }): RestResponse | undefined {
   const problems: Problem[] = [];
   const { name, topic, rate_limit_per_user: slowmode } = body;
@@ -114,6 +123,30 @@ export function channelEditError(body: {
       path: ["rate_limit_per_user"],
       message: "Must be between 0 and 21600.",
     });
+  // Create Guild Channel and Modify Channel: "the user limit of the voice or stage channel, max of 99
+  // for voice channels and 10,000 for stage channels", "the bitrate (in bits); min 8000", up to 96000
+  // in a server without boosts and 64000 in a stage. Discord takes no position below 0.
+  const isStage = body.type === ChannelType.GuildStageVoice;
+  const range = (field: keyof typeof body, min: number, max = 2 ** 31 - 1) => {
+    const n = body[field];
+    if (n == null) return;
+    if (typeof n !== "number" || n < min)
+      problems.push({
+        path: [field],
+        code: "NUMBER_TYPE_MIN",
+        message: `int32 value should be greater than or equal to ${min}.`,
+      });
+    else if (n > max)
+      problems.push({
+        path: [field],
+        code: "NUMBER_TYPE_MAX",
+        message: `int32 value should be less than or equal to ${max}.`,
+      });
+  };
+  range("position", 0);
+  range("user_limit", 0, isStage ? 10_000 : 99);
+  range("bitrate", 8000, isStage ? 64_000 : 96_000);
+  range("video_quality_mode", 1, 2);
   return formError(problems);
 }
 

@@ -4,7 +4,9 @@ import {
   Events,
   GatewayIntentBits,
   WebhookClient,
+  type ForumChannel,
   type TextChannel,
+  type ThreadChannel,
   Routes,
   type APIWebhook,
 } from "discord.js";
@@ -252,4 +254,75 @@ it("answers a new webhook with its url, and marks its messages with the bot's ap
     `https://discord.com/api/webhooks/${webhook.id}/${webhook.token}`,
     client.application!.id,
   ]);
+});
+
+it("writes, edits and deletes in a thread of the webhook's channel", async () => {
+  const { guild, channel } = await start(
+    Permission.ManageWebhooks | Permission.CreatePublicThreads,
+  );
+  const thread = await channel.threads.create({ name: "relay" });
+  const webhook = await channel.createWebhook({ name: "Relay" });
+
+  const heard = once(client, Events.MessageCreate);
+  const sent = await webhook.send({ content: "hi", threadId: thread.id });
+  expect(sent.channelId).toBe(thread.id);
+  expect((await heard)[0].channel.name).toBe("relay");
+
+  // Without its thread, the message isn't found.
+  await expect(webhook.fetchMessage(sent.id)).rejects.toMatchObject({
+    code: 10008,
+  });
+  await thread.setArchived(true);
+  const edit = { content: "hello", threadId: thread.id };
+  const edited = await webhook.editMessage(sent.id, edit);
+  expect(edited.content).toBe("hello");
+  expect(thread.archived).toBe(true);
+
+  const reopened = once(client, Events.ThreadUpdate);
+  await webhook.send({ content: "again", threadId: thread.id });
+  expect((await reopened)[1].archived).toBe(false);
+  await webhook.deleteMessage(sent.id, thread.id);
+  const left = mock.state.messages.get(thread.id)!;
+  expect(left.map(({ content }) => content)).toEqual(["again"]);
+
+  // Another channel's thread isn't one of its own.
+  const other = mock.createTextChannel(guild, "other");
+  const cached = (await client.channels.fetch(other.id)) as TextChannel;
+  const { id } = await cached.threads.create({ name: "elsewhere" });
+  await expect(
+    webhook.send({ content: "hi", threadId: id }),
+  ).rejects.toMatchObject({ code: 10003 });
+});
+
+it("starts a post in a forum, and wants to know which post to write in", async () => {
+  const { guild, channel } = await start(Permission.ManageWebhooks);
+  const forum = mock.createForum(guild, "ideas", ["new"]);
+  const cached = (await client.channels.fetch(forum.id)) as ForumChannel;
+  const webhook = await cached.createWebhook({ name: "Relay" });
+
+  const started = once(client, Events.ThreadCreate);
+  const sent = await webhook.send({
+    content: "A dark theme",
+    threadName: "Dark theme",
+    appliedTags: [cached.availableTags[0]!.id],
+  });
+  const [post] = (await started) as [ThreadChannel];
+  expect(post).toMatchObject({
+    name: "Dark theme",
+    ownerId: webhook.id,
+    memberCount: 0,
+    appliedTags: [cached.availableTags[0]!.id],
+  });
+  expect([sent.id, sent.channelId]).toEqual([post.id, post.id]);
+
+  const say = (options: object) => webhook.send({ content: "hi", ...options });
+  expect((await say({ threadId: post.id })).channelId).toBe(post.id);
+  await expect(say({})).rejects.toMatchObject({ code: 220001 });
+  await expect(
+    say({ threadId: post.id, threadName: "Both" }),
+  ).rejects.toMatchObject({ code: 220002 });
+  const inText = await channel.createWebhook({ name: "Relay" });
+  await expect(
+    inText.send({ content: "hi", threadName: "no" }),
+  ).rejects.toMatchObject({ code: 220003 });
 });

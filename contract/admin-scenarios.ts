@@ -246,7 +246,59 @@ export async function runAdminScenarios(
       });
     }
     out.pruneCount = await call("GET", `${guild}/prune?days=30`);
-  } finally {
+
+    // A voice channel made as asked, then edited. This bot can't manage roles.
+    const make = (fields: object) =>
+      call("POST", `${guild}/channels`, {
+        name: `contract-admin-${Date.now()}`,
+        ...fields,
+      });
+    const fieldOf = ({ body }: Observation, field: string) =>
+      value(Number((body as Record<string, unknown>)[field] ?? -1));
+    out.voiceCreate = await make({
+      type: 2,
+      position: 40,
+      user_limit: 5,
+      bitrate: 32_000,
+      rtc_region: "brazil",
+      video_quality_mode: 2,
+    });
+    out.voicePosition = fieldOf(out.voiceCreate, "position");
+    out.voiceVideoQuality = fieldOf(out.voiceCreate, "video_quality_mode");
+    const room = `/channels/${(out.voiceCreate.body as { id: string }).id}`;
+    out.voiceEdit = await call("PATCH", room, {
+      user_limit: 0,
+      bitrate: 64_000,
+      rtc_region: null,
+      video_quality_mode: 1,
+      position: 41,
+    });
+    out.voiceEditedPosition = fieldOf(out.voiceEdit, "position");
+    out.voiceEditedVideoQuality = fieldOf(out.voiceEdit, "video_quality_mode");
+    out.voiceLimitTooHigh = await call("PATCH", room, { user_limit: 100 });
+    out.voiceBitrateTooLow = await call("PATCH", room, { bitrate: 100 });
+    out.voiceBitrateTooHigh = await call("PATCH", room, { bitrate: 1_000_000 });
+    out.voiceQualityUnknown = await call("PATCH", room, {
+      video_quality_mode: 3,
+    });
+    out.voiceRegionUnknown = await call("PATCH", room, { rtc_region: "moon" });
+    out.voiceNullLimit = await call("PATCH", room, { user_limit: null });
+    out.positionBelowZero = await make({ position: -1 });
+    out.textWithVoiceFields = await make({ user_limit: 5, bitrate: 32_000 });
+    out.textUserLimit = fieldOf(out.textWithVoiceFields, "user_limit");
+    out.moveBelowZero = await call("PATCH", `${guild}/channels`, [
+      { id: channelId, position: -1 },
+    ]);
+    // Overwrites on a new channel, without Manage Roles: held bits, and the one only an admin sets.
+    const withOverwrite = (deny: string) =>
+      make({
+        permission_overwrites: [
+          { id: target.guildId, type: 0, allow: "0", deny },
+        ],
+      });
+    out.createDenyingSend = await withOverwrite("2048");
+    out.createDenyingManageRoles = await withOverwrite("268435456");
+
     // A thread's settings, with Manage Threads. The post goes with its forum.
     const edit = (id: string, fields: object) =>
       call("PATCH", `/channels/${id}`, fields);
@@ -275,8 +327,113 @@ export async function runAdminScenarios(
     out.archivePinnedPostFlags = flagsOf(out.archivePinnedPost);
     out.reopenPostPinned = await edit(post.id, { archived: false, flags: 2 });
     out.reopenPostPinnedFlags = flagsOf(out.reopenPostPinned);
-    await call("DELETE", `/channels/${forum.id}`);
 
+    // A webhook writes in its channel's threads. `answered` is a send's status, `sent` its message.
+    const hookIn = async (id: string) => {
+      const { body } = await call("POST", `/channels/${id}/webhooks`, {
+        name: NAME,
+      });
+      const { id: webhook, token } = body as { id: string; token: string };
+      return { id: webhook, path: `/webhooks/${webhook}/${token}` };
+    };
+    const sentTo = ({ body }: Observation) =>
+      body as { id: string; channel_id: string };
+    const inChannel = await hookIn(channelId);
+    const open = (
+      await call("POST", `${channel}/threads`, { name: NAME, type: 11 })
+    ).body as { id: string };
+    const into = (thread: string, content = "x") =>
+      call("POST", `${inChannel.path}?wait=true&thread_id=${thread}`, {
+        content,
+      });
+    const isArchived = async (id: string) =>
+      value(
+        (
+          (await call("GET", `/channels/${id}`)).body as {
+            thread_metadata: { archived: boolean };
+          }
+        ).thread_metadata.archived,
+      );
+    out.hookThread = await into(open.id);
+    out.hookThreadIsThere = value(
+      sentTo(out.hookThread).channel_id === open.id,
+    );
+    const said = `${inChannel.path}/messages/${sentTo(out.hookThread).id}`;
+    const inThread = `${said}?thread_id=${open.id}`;
+    out.hookThreadGetWithout = await call("GET", said);
+    out.hookThreadGet = await call("GET", inThread);
+    out.hookThreadEditWithout = await call("PATCH", said, { content: "y" });
+    out.hookThreadEdit = await call("PATCH", inThread, { content: "y" });
+    out.hookPrivateThread = await into(secret.id);
+    out.hookOtherThread = await into(post.id);
+    out.hookNoThread = await into("1");
+    out.hookThreadNameInText = await call(
+      "POST",
+      `${inChannel.path}?wait=true`,
+      {
+        content: "x",
+        thread_name: NAME,
+      },
+    );
+    await edit(open.id, { archived: true });
+    out.hookArchivedEdit = await call("PATCH", inThread, { content: "z" });
+    const more = sentTo(await into(open.id)).id;
+    await edit(open.id, { archived: true });
+    out.hookArchivedDelete = await call(
+      "DELETE",
+      `${inChannel.path}/messages/${more}?thread_id=${open.id}`,
+    );
+    out.hookArchivedSend = await into(open.id);
+    out.hookArchivedAfter = await isArchived(open.id);
+    await edit(open.id, { locked: true });
+    out.hookLockedSend = await into(open.id);
+    await edit(open.id, { archived: true });
+    out.hookLockedArchivedSend = await into(open.id);
+    out.hookLockedArchivedAfter = await isArchived(open.id);
+    await edit(open.id, { archived: false, locked: false });
+    out.hookThreadDeleteWithout = await call("DELETE", said);
+    out.hookThreadDelete = await call("DELETE", inThread);
+
+    // In a forum it starts a post, or writes in one.
+    const poster = await hookIn(forum.id);
+    const start = (body: object, query = "") =>
+      call("POST", `${poster.path}?wait=true${query}`, {
+        content: "x",
+        ...body,
+      });
+    out.hookForumNothing = await start({});
+    const from = target.dispatches.length;
+    out.hookForumPost = await start({ thread_name: NAME });
+    const posted = sentTo(out.hookForumPost);
+    out.hookForumPostStarts = value(posted.id === posted.channel_id);
+    const opened = (await call("GET", `/channels/${posted.channel_id}`))
+      .body as { owner_id: string; member_count: number };
+    out.hookForumPostOwner = value(opened.owner_id === poster.id);
+    out.hookForumPostMembers = value(opened.member_count);
+    await new Promise((r) => setTimeout(r, 1_000));
+    // 1 for THREAD_CREATE, 2 for MESSAGE_CREATE, in the order they came.
+    out.hookForumPostEvents = value(
+      Number(
+        target.dispatches
+          .slice(from)
+          .map(({ t }) =>
+            t === "THREAD_CREATE" ? "1" : t === "MESSAGE_CREATE" ? "2" : "",
+          )
+          .join(""),
+      ),
+    );
+    out.hookForumReply = await start({}, `&thread_id=${posted.channel_id}`);
+    out.hookForumBoth = await start(
+      { thread_name: NAME },
+      `&thread_id=${posted.channel_id}`,
+    );
+    out.hookForumLongName = await start({ thread_name: "x".repeat(101) });
+    out.hookForumBadTag = await start({
+      thread_name: NAME,
+      applied_tags: ["1"],
+    });
+    await call("DELETE", `/channels/${forum.id}`);
+  } finally {
     out.deleteChannel = await call("DELETE", channel);
     await sweep();
   }

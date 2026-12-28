@@ -476,8 +476,8 @@ export function registerThreadRoutes(
         40067,
         "A tag is required to create a forum post in this channel",
       );
-    const thread = state.createThread({
-      parentId: forum.id,
+    const thread = openPost(mock, {
+      forum,
       name: body.name as string,
       ownerId: bot,
       autoArchiveDuration: body.auto_archive_duration as number | undefined,
@@ -485,7 +485,6 @@ export function registerThreadRoutes(
         (body.rate_limit_per_user as number | null | undefined) ?? undefined,
       appliedTags: tags,
     });
-    announceCreate(mock, thread);
     const starter = post({ id: thread.id, channelId: thread.id });
     return respond.json({ ...withBotMember(thread), message: starter }, 201);
   }
@@ -494,6 +493,22 @@ export function registerThreadRoutes(
     ...thread,
     member: state.threadMember(thread.id, bot),
   });
+}
+
+/** Opens a post in `forum`: THREAD_CREATE. Its first message, with the thread's id, is for the caller to write. */
+export function openPost(
+  mock: DiscordMock,
+  {
+    forum,
+    ...input
+  }: { forum: APIChannel } & Omit<
+    Parameters<DiscordMock["state"]["createThread"]>[0],
+    "parentId"
+  >,
+) {
+  const thread = mock.state.createThread({ ...input, parentId: forum.id });
+  announceCreate(mock, thread);
+  return thread;
 }
 
 /** `message` now has `thread`: MESSAGE_UPDATE, without an edit's `edited_timestamp`. */

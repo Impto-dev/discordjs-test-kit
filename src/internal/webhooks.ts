@@ -9,12 +9,14 @@ import {
 } from "discord-api-types/v10";
 import { copiesOf } from "./attachments.js";
 import { pictureFrom } from "./images.js";
+import { threadNameError } from "./limits.js";
 import { messageEdit, newMessage } from "./message-body.js";
 import type { DiscordMock } from "./mock.js";
 import { computePermissions, Permission } from "./payloads.js";
 import { respond, type RestHandler, type RestRequest } from "./rest.js";
 import { snowflake } from "./snowflake.js";
 import type { WebhookRecord } from "./state.js";
+import { openPost, unarchive } from "./threads.js";
 
 // Channel webhooks the bot creates and executes. Sources: discord-api-docs resources/webhook
 // (the webhook object, Create, Get Channel/Guild Webhooks, Get, Modify and Delete Webhook with and
@@ -249,6 +251,19 @@ export function registerWebhookRoutes(
     isApp(req) ? undefined : remove(req),
   );
 
+  // 400 here, where a Route on the channel answers 404 (test guild, 2026-12-27).
+  const unknownThread = () => respond.error(400, 10003, "Unknown Channel");
+  /** The thread of the webhook's channel that `thread_id` names. */
+  const threadOf = (req: RestRequest, webhook: WebhookRecord) => {
+    const thread = state.channels.get(req.query.get("thread_id")!);
+    return thread &&
+      "parent_id" in thread &&
+      "thread_metadata" in thread &&
+      thread.parent_id === webhook.channelId
+      ? thread
+      : undefined;
+  };
+
   /** Who a webhook's message is from: the webhook, under the name and picture the message gives. */
   const authorOf = (
     webhook: WebhookRecord,
@@ -271,26 +286,66 @@ export function registerWebhookRoutes(
 
   // Execute Webhook: the message's author is the webhook, with webhook_id. `wait=true` answers the
   // message, and so does one with a file ("Treated as `true` when the request includes file
-  // attachments"), otherwise 204. Threads and forum channels are a Gap.
+  // attachments"), otherwise 204. `thread_id` is a thread of the webhook's channel, which a message opens again;
+  // `thread_name` and `applied_tags` start a post in a forum. The codes are RESTJSONErrorCodes' (220001-220003).
   rest.route("POST", "/webhooks/:webhookId/:token", (req) => {
     if (isApp(req)) return undefined;
     const { refused, webhook } = named(req);
     if (refused) return refused;
-    const channel = state.requireChannel(webhook.channelId);
+    const parent = state.requireChannel(webhook.channelId);
     const body = (req.body ?? {}) as Record<string, unknown>;
-    if (req.query.get("thread_id") || body.thread_name)
-      return rest.gap("executing a webhook into a thread");
-    if (!state.messages.has(channel.id))
+    const { thread_name: name, applied_tags: tags = [], ...says } = body;
+    const isForum = parent.type === ChannelType.GuildForum;
+    const inThread = req.query.has("thread_id");
+    if (isForum && inThread && name)
+      return respond.error(
+        400,
+        220002,
+        "Webhooks posted to forum channels cannot have both a thread_name and thread_id",
+      );
+    if (isForum && !inThread && !name)
+      return respond.error(
+        400,
+        220001,
+        "Webhooks posted to forum channels must have a thread_name or thread_id",
+      );
+    if (!isForum && name)
+      return respond.error(
+        400,
+        220003,
+        "Webhooks can only create threads in forum channels",
+      );
+    const channel = inThread ? threadOf(req, webhook) : parent;
+    if (!channel) return unknownThread();
+    if (!isForum && !state.messages.has(channel.id))
       return rest.gap("executing a webhook in a channel without messages");
+    const badName = name ? threadNameError(name, "thread_name") : undefined;
+    if (badName) return badName;
     const { answer, post } = newMessage(mock, {
       route: "webhook",
       channel,
       senderId: webhook.creatorId,
-      body,
+      body: says,
       files: req.files,
     });
     if (answer) return answer;
+    if ("thread_metadata" in channel && channel.thread_metadata?.archived)
+      unarchive(mock, channel);
+    const started = name
+      ? openPost(mock, {
+          forum: parent,
+          name: name as string,
+          ownerId: webhook.id,
+          // The test guild took a tag the forum doesn't have (2026-12-27). That it drops it is inferred.
+          appliedTags: (tags as string[]).filter(
+            (id) =>
+              "available_tags" in parent &&
+              parent.available_tags.some((tag) => tag.id === id),
+          ),
+        })
+      : undefined;
     const message = post({
+      ...(started ? { id: started.id, channelId: started.id } : {}),
       webhookId: webhook.id,
       author: authorOf(webhook, body),
       // A message from a webhook an app created carries the app's id (contract run 48617148198).
@@ -303,17 +358,17 @@ export function registerWebhookRoutes(
   });
 
   // Get, Edit and Delete Webhook Message (docs.discord.food/resources/webhook): a message this
-  // webhook sent, else 10008 Unknown Message (pairing inferred). A message in a thread
-  // (`thread_id`) is a Gap, like executing into one.
+  // webhook sent, else 10008 Unknown Message (pairing inferred). One in a thread needs its `thread_id`, and an
+  // archived thread's can still be edited (test guild, 2026-12-27).
   const sentBy = (req: RestRequest) => {
-    if (req.query.get("thread_id"))
-      return {
-        refused: rest.gap(`${req.method} a webhook message in a thread`),
-      };
     const { refused, webhook } = named(req);
     if (refused) return { refused };
+    const channel = req.query.has("thread_id")
+      ? threadOf(req, webhook)
+      : state.requireChannel(webhook.channelId);
+    if (!channel) return { refused: unknownThread() };
     const message = state.messages
-      .get(webhook.channelId)
+      .get(channel.id)
       ?.find(
         (m) => m.id === req.params.messageId && m.webhook_id === webhook.id,
       );
