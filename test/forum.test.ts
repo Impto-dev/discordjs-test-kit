@@ -4,6 +4,7 @@ import {
   Client,
   Events,
   GatewayIntentBits,
+  type APIGuildForumChannel,
   type ForumChannel,
   type ThreadChannel,
 } from "discord.js";
@@ -109,7 +110,7 @@ it("marks a member's post solved, as AnswerOverflow does, which needs Manage Thr
   expect(post.id).toBe(thread.id);
 
   await expect(post.setAppliedTags([solved!.id])).rejects.toMatchObject({
-    code: 50013,
+    code: 50001,
   });
   mock.grantBot(Permission.ManageThreads);
   await post.setAppliedTags([bug!.id, solved!.id]);
@@ -118,6 +119,23 @@ it("marks a member's post solved, as AnswerOverflow does, which needs Manage Thr
   await expect(post.setAppliedTags(["1"])).rejects.toMatchObject({
     code: 50035,
   });
+});
+
+it("keeps a tag only moderators give from the bot's own post, without Manage Threads", async () => {
+  const { forum, cached } = await start(["Bug", "Solved"]);
+  const [bug, solved] = (forum as APIGuildForumChannel).available_tags;
+  solved!.moderated = true;
+  const post = await cached.threads.create({
+    name: "Help",
+    message: { content: "?" },
+    appliedTags: [bug!.id],
+  });
+
+  await expect(
+    post.setAppliedTags([bug!.id, solved!.id]),
+  ).rejects.toMatchObject({ code: 50001 });
+  await post.setAppliedTags([]);
+  expect(post.appliedTags).toEqual([]);
 });
 
 it("refuses a post without a tag where the forum requires one, and an empty one", async () => {

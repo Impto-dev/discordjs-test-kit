@@ -98,8 +98,8 @@ const wrongChannelType = () =>
 /**
  * `applied_tags` problems for a post in `forum`: "limited to 5" (Modify Channel, thread), ids among
  * the forum's available_tags (inferred), and a `moderated` tag needs MANAGE_THREADS ("can only be
- * added to or removed from threads by a member with the MANAGE_THREADS permission"). The 50035 code
- * is inferred, not checked.
+ * added to or removed from threads by a member with the MANAGE_THREADS permission"), which the test
+ * guild refused a post's own creator with 50001 (2026-12-27). The 50035 code is inferred, not checked.
  */
 function tagsError(
   forum: APIChannel,
@@ -120,7 +120,7 @@ function tagsError(
     !canManage &&
     changed.some((id) => available.find((t) => t.id === id)?.moderated)
   )
-    return respond.missingPermissions();
+    return respond.missingAccess();
   return undefined;
 }
 
@@ -288,28 +288,27 @@ export function registerThreadRoutes(
       // Only what changes counts: the test guild let the bot send a thread's own settings back without
       // MANAGE_THREADS, and refused new ones with 50001. It let the thread's creator lock it, against
       // the docs, and then refused them every change to it, unlocking included (2026-12-27).
-      const locks = body.locked === true && !meta.locked;
       const moderates =
         ("rate_limit_per_user" in body &&
           slowmode !== (thread.rate_limit_per_user ?? 0)) ||
         flags !== (thread.flags ?? 0);
       const edits =
         ("name" in body && body.name !== thread.name) ||
-        ("archived" in body && body.archived !== meta.archived) ||
+        (body.archived === true && !meta.archived) ||
         ("auto_archive_duration" in body &&
           body.auto_archive_duration !== meta.auto_archive_duration) ||
         ("invitable" in body && body.invitable !== meta.invitable) ||
         ("locked" in body && body.locked !== meta.locked) ||
-        "applied_tags" in body;
-      const reopens =
-        meta.archived && Object.keys(body).every((key) => key === "archived");
+        ("applied_tags" in body &&
+          JSON.stringify(body.applied_tags) !==
+            JSON.stringify(thread.applied_tags ?? []));
       if (!(botPerms(thread) & Permission.ManageThreads)) {
         // Reopening a locked one had an answer of its own.
         if (meta.locked && meta.archived)
           return respond.error(403, 160005, "Thread is locked");
-        if (moderates || (meta.locked && edits)) return respond.missingAccess();
-        if (edits && !reopens && thread.owner_id !== bot)
-          return locks ? respond.missingAccess() : respond.missingPermissions();
+        // So did it a thread someone else started, though it let the bot reopen that one.
+        if (moderates || (edits && (meta.locked || thread.owner_id !== bot)))
+          return respond.missingAccess();
       }
       if ("applied_tags" in body) {
         if (forum.type !== ChannelType.GuildForum) return wrongChannelType();

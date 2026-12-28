@@ -58,7 +58,7 @@ async function world(permissions = 0n, setUp?: (discord: Discord) => void) {
   };
 }
 
-const code = (code: number) => expect.objectContaining({ code });
+const code = (number: number) => expect.objectContaining({ code: number });
 
 it("stops a member who can't see a channel, or lacks a permission there, from acting in it", async () => {
   const { discord, general, staff, alice, bob, start, text } = await world();
@@ -294,6 +294,20 @@ it("changes nothing in an archived thread, which a member's post opens again", a
   expect(() => alice.post(handle, { content: "hi" })).toThrow("is locked");
   await expect(thread.send("hi")).rejects.toEqual(code(50001));
   mod.post(handle, { content: "Done here." });
+});
+
+it("lets a bot reopen a member's thread, sending settings back as they were, and change nothing else", async () => {
+  const { discord, general, alice, client, start } = await world();
+  await start();
+  const handle = alice.startThread(general, "help");
+  await discord.waitForIdle();
+  discord.autoArchive(handle);
+  const thread = (await client.channels.fetch(handle.id)) as ThreadChannel;
+
+  await thread.edit({ archived: false, locked: false, flags: 0 });
+  expect(thread.archived).toBe(false);
+  await expect(thread.setName("mine now")).rejects.toEqual(code(50001));
+  await expect(thread.setArchived(true)).rejects.toEqual(code(50001));
 });
 
 it("lets a thread's creator lock it, and then nothing but edit what they wrote", async () => {
