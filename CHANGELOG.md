@@ -18,6 +18,8 @@ These bots work in the kit but not on Discord, so their tests now fail:
 - A thread's slowmode takes Manage Threads. Changing a thread someone else started without it is refused with Missing Access (50001), not 50013, and so is giving your own post a tag only moderators give.
 - Reacting with something that isn't an emoji is refused with Unknown Emoji (10014).
 - A timed-out member, or bot, keeps only View Channel and Read Message History.
+- Components V2, such as a Text Display or a Container, are refused without `MessageFlags.IsComponentsV2` (50035).
+- A bot can create a stage channel only in a Community server (50024): `discord.guild("SIN", { community: true })`.
 - A voice channel's user limit goes to 99 and its bitrate from 8,000 to 96,000, and a channel's position starts at 0. Anything else is refused (50035).
 
 These are about the test itself:
@@ -37,6 +39,7 @@ What a bot or a test reads can differ from before:
 
 - `alice.startThread(channel, "Login help")`, from a channel or a message, public or private.
 - `discord.waitForVoiceChannel(server, name)`: a handle for the room a bot makes.
+- `discord.waitForForum(server, name)`, and a forum's tags and defaults, set and edited by the bot.
 - The chat of voice and stage channels: members post, run commands and click there, and the bot writes there.
 - `discord.member(server, "Erin", { accountAgeDays: 400 })`, for a bot that turns new accounts away.
 - `discord.deny` and `discord.allow` take voice and stage channels.
@@ -48,6 +51,7 @@ What a bot or a test reads can differ from before:
 ### Fixed
 
 - Actions a test starts together, such as two clicks at once, land together. The second used to wait until the bot was done with the first.
+- An AutoMod rule that doesn't exist is a 404. It used to fail the test.
 - Deleting a channel deletes its webhooks.
 - A webhook's token has the length Discord gives it, which discord.js checks in a webhook's url.
 
