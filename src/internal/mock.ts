@@ -415,7 +415,9 @@ export class DiscordMock {
         this.inFlight--;
         this.activity.emit("change");
       });
-      this.rest.handle(req, res, /^\/api(\/v\d+)?/).catch((error) => {
+      this.rest.handle(req, res, /^\/api(\/v\d+)?/).catch((error: Error) => {
+        // Bots often swallow a failed request, so the 500 alone would let the test pass.
+        this.rest.gap(`${req.method} ${req.url} (failed here: ${error.stack})`);
         res.writeHead(500).end(String(error));
       });
     });

@@ -248,3 +248,17 @@ describe("interaction rules", () => {
     expect(Date.now() - t0).toBeLessThan(1_000);
   });
 });
+
+it("fails the test when the mock itself breaks, though the bot only sees a 500", async () => {
+  await start();
+  mock.use("GET", "/gateway", () => {
+    throw new Error("boom");
+  });
+
+  const { status } = await fetch(`${mock.apiUrl}/v10/gateway`);
+
+  expect(status).toBe(500);
+  expect(() => mock.assertNoUnhandledRequests()).toThrow(
+    /GET .*gateway \(failed here: Error: boom/,
+  );
+});
