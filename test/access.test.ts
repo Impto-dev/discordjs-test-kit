@@ -332,6 +332,24 @@ it("refuses a thread duration Discord doesn't have", async () => {
   expect(thread.autoArchiveDuration).toBe(60);
 });
 
+it("tells the bot once of each channel a category's permissions open", async () => {
+  const { discord, server, client, start } = await world();
+  const category = discord.category(server, "Staff");
+  discord.deny(category, "everyone", Permission.ViewChannel);
+  const rooms = ["a", "b"].map((name) =>
+    discord.textChannel(server, name, category),
+  );
+  await start();
+  const updated: string[] = [];
+  client.on(Events.ChannelUpdate, (_, { id }) => updated.push(id));
+
+  discord.allow(category, "bot", Permission.ViewChannel);
+  await discord.waitForIdle();
+  expect(updated.toSorted()).toEqual(
+    [...rooms, category].map(({ id }) => id).toSorted(),
+  );
+});
+
 it("lets a bot reopen a member's thread, sending settings back as they were, and change nothing else", async () => {
   const { discord, general, alice, client, start } = await world();
   await start();

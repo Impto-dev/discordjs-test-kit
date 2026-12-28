@@ -862,7 +862,11 @@ export class DiscordMock {
       Object.assign(one, {
         permission_overwrites: structuredClone(overwrites),
       });
-    for (const one of [...synced, channel]) this.announceUpdate(one);
+    this.gateway.dispatchAll(
+      GatewayDispatchEvents.ChannelUpdate,
+      [...synced, channel],
+      GatewayIntentBits.Guilds,
+    );
   }
 
   /** The channels in the category `channel`. */

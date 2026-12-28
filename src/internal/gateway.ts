@@ -399,13 +399,13 @@ export class Gateway {
    * reach and its own members in them (gateway-events#thread-list-sync). The test guild sent both, in
    * that order, when the bot got a role back (2026-12-27), and nothing for a channel it stopped seeing.
    */
-  private syncAccess(guild: GuildRecord, t: string, d: unknown) {
+  private syncAccess(guild: GuildRecord, t: string, ds: unknown[]) {
     const bot = this.state.bot.id;
-    const { user, user_id: userId } = d as {
+    const { user, user_id: userId } = ds[0] as {
       user?: { id: string };
       user_id?: string;
     };
-    const { id: changed } = d as { id?: string };
+    const changed = ds.map((d) => (d as { id?: string }).id);
     const mayChange =
       t === GatewayDispatchEvents.GuildRoleUpdate ||
       t === GatewayDispatchEvents.GuildRoleDelete ||
@@ -421,7 +421,7 @@ export class Gateway {
     for (const id of now) {
       if (before.has(id)) continue;
       const channel = this.state.requireChannel(id);
-      const news = !t.startsWith("CHANNEL_") || id !== changed;
+      const news = !t.startsWith("CHANNEL_") || !changed.includes(id);
       if (news)
         this.dispatch(
           GatewayDispatchEvents.ChannelUpdate,
@@ -483,15 +483,22 @@ export class Gateway {
 
   /** Dispatch to every session whose intents allow it. Nothing from a guild the bot isn't in. */
   dispatch(t: string, d: unknown, requiredIntent?: number) {
-    const guildId = (d as { guild_id?: string } | undefined)?.guild_id;
+    this.dispatchAll(t, [d], requiredIntent);
+  }
+
+  /** One Dispatch for each of `ds`, all in one guild, which changed together: a category and its channels. */
+  dispatchAll(t: string, ds: unknown[], requiredIntent?: number) {
+    const guildId = (ds[0] as { guild_id?: string } | undefined)?.guild_id;
     if (guildId && !this.hears(guildId)) return;
-    const seen = guildId ? this.seenByBot(t, d) : d;
-    if (seen !== undefined)
+    for (const d of ds) {
+      const seen = guildId ? this.seenByBot(t, d) : d;
+      if (seen === undefined) continue;
       for (const session of this.sessions.values()) {
         if (requiredIntent && !(session.intents & requiredIntent)) continue;
         this.send(session, t, seen);
       }
-    if (guildId) this.syncAccess(this.state.requireGuild(guildId), t, d);
+    }
+    if (guildId) this.syncAccess(this.state.requireGuild(guildId), t, ds);
   }
 
   /** Like `dispatch`, with the payload built per session from its intents. */
