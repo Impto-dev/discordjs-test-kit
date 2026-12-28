@@ -432,6 +432,19 @@ export async function runAdminScenarios(
       thread_name: NAME,
       applied_tags: ["1"],
     });
+    // A post someone else started: this bot can't manage threads.
+    const theirs = `/channels/${posted.channel_id}`;
+    out.othersThreadSame = await call("PATCH", theirs, {
+      archived: false,
+      locked: false,
+      flags: 0,
+    });
+    out.othersThreadRename = await call("PATCH", theirs, { name: "mine now" });
+    out.othersThreadArchive = await call("PATCH", theirs, { archived: true });
+    out.othersThreadLock = await call("PATCH", theirs, { locked: true });
+    out.othersThreadDuration = await call("PATCH", theirs, {
+      auto_archive_duration: 60,
+    });
     await call("DELETE", `/channels/${forum.id}`);
   } finally {
     out.deleteChannel = await call("DELETE", channel);

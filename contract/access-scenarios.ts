@@ -476,7 +476,6 @@ export async function runAccessScenarios(
     out.voiceChatThread = await call("POST", `${inVoice}/threads`, {
       name: "contract",
     });
-    out.stageOutsideCommunity = await makeChannel({ type: 13 });
     out.connectLostEvents = tell(await heard(() => holds("DELETE")));
     out.noConnectGet = await call("GET", voice);
     out.noConnectListed = value(
