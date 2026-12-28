@@ -10,6 +10,7 @@ import {
   MessageFlags,
   SectionBuilder,
   StringSelectMenuBuilder,
+  type TextChannel,
   TextDisplayBuilder,
 } from "discord.js";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -341,4 +342,28 @@ it("reads a Components V2 reply's text, numbers its components, and refuses cont
     ...container.components.map((c) => c.id),
     container.components[1]!.accessory!.id,
   ]).toEqual([1, 2, 3, 5]);
+});
+
+it("refuses Components V2 sent without their flag", async () => {
+  const guild = mock.createGuild("ladder");
+  const general = mock.createTextChannel(guild, "general");
+  client = new Client({
+    intents: [GatewayIntentBits.Guilds],
+    ...mock.clientOptions,
+  });
+  const ready = once(client, Events.ClientReady);
+  await client.login(mock.token);
+  await ready;
+  const channel = client.channels.cache.get(general.id) as TextChannel;
+  const components = [new TextDisplayBuilder().setContent("Hi")];
+
+  await expect(channel.send({ components })).rejects.toMatchObject({
+    code: 50035,
+  });
+  const sent = await channel.send({
+    components,
+    flags: MessageFlags.IsComponentsV2,
+  });
+  await sent.edit({ components });
+  mock.assertNoUnhandledRequests();
 });

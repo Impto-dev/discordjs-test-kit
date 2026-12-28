@@ -95,20 +95,23 @@ export function threadNameError(
  * resources/channel#thread-metadata-object: `auto_archive_duration` "can be set to: 60, 1440, 4320,
  * 10080". The test guild answered 5 with this code and message, in a new thread and in an edit (2026-12-27).
  */
-export function threadDurationError(value: unknown): RestResponse | undefined {
+export function threadDurationError(
+  value: unknown,
+  field = "auto_archive_duration",
+): RestResponse | undefined {
   if (value == null || [60, 1440, 4320, 10_080].includes(Number(value)))
     return undefined;
-  return formError([
-    {
-      path: ["auto_archive_duration"],
-      code: "ENUM_TYPE_COERCE",
-      message: `Value "${value}" is not a valid enum value.`,
-    },
-  ]);
+  return formError([notInEnum(field, value)]);
 }
 
+export const notInEnum = (field: string, value: unknown): Problem => ({
+  path: [field],
+  code: "ENUM_TYPE_COERCE",
+  message: `Value "${value}" is not a valid enum value.`,
+});
+
 // resources/channel#modify-channel-json-params-guild-channel: name 1-100 characters, topic 0-1024
-// (4096 in a forum, not modelled), rate_limit_per_user 0-21600. Field codes inferred, as above.
+// (4096 in a forum), rate_limit_per_user 0-21600. Field codes inferred, as above.
 export function channelEditError(
   body: {
     name?: unknown;
@@ -134,10 +137,11 @@ export function channelEditError(
           ? "Must be 100 or fewer in length."
           : "Must be 1 or more in length.",
     });
-  if (typeof topic === "string" && topic.length > 1024)
+  const longest = body.type === ChannelType.GuildForum ? 4096 : 1024;
+  if (typeof topic === "string" && topic.length > longest)
     problems.push({
       path: ["topic"],
-      message: "Must be 1024 or fewer in length.",
+      message: `Must be ${longest} or fewer in length.`,
     });
   if (typeof slowmode === "number" && (slowmode < 0 || slowmode > 21600))
     problems.push({
@@ -389,6 +393,13 @@ export function messageProblems(body: MessageBody, v2: boolean): Problem[] {
         message: "Must be 5 or fewer in length.",
       });
     rows.forEach((row, i) => {
+      // A Text Display, a Container or any other Components V2 one takes the flag (test guild, 2026-12-27).
+      if (row.type !== ComponentType.ActionRow)
+        problems.push({
+          path: ["components", i],
+          code: "UNION_TYPE_CHOICES",
+          message: 'Value of field "type" must be one of (1,).',
+        });
       const children = row.components ?? [];
       if (children.length > 5)
         problems.push({
