@@ -13,7 +13,8 @@ These bots work in the kit but not on Discord, so their tests now fail:
 - A bot without Connect in a voice or stage channel is refused everything about it with Missing Access (50001): editing it, deleting it, even giving itself Connect back. That's what happens to a bot that denies Connect to @everyone and forgets itself.
 - A bot that can't see a channel gets it named `___hidden___`, and no messages or events from it. The bot loses the channel when an admin, or the bot itself, denies View Channel to @everyone.
 - A private thread is closed to a bot that isn't in it and lacks Manage Threads.
-- In an archived thread, editing, deleting and reacting are refused (50083). In a locked one, so is writing without Manage Threads (50001). A bot that locks its own thread without Manage Threads can't unlock it.
+- In an archived thread, editing, deleting, reacting and removing reactions are refused (50083). In a locked one, so is writing without Manage Threads (50001). A bot that locks its own thread without Manage Threads can't unlock it.
+- In a forum, a second pinned post is refused (30047). So is a thread that archives after anything but 60, 1,440, 4,320 or 10,080 minutes (50035).
 - A thread's slowmode takes Manage Threads. Changing a thread someone else started without it is refused with Missing Access (50001), not 50013, and so is giving your own post a tag only moderators give.
 - Reacting with something that isn't an emoji is refused with Unknown Emoji (10014).
 - A timed-out member, or bot, keeps only View Channel and Read Message History.
@@ -47,6 +48,7 @@ What a bot or a test reads can differ from before:
 ### Fixed
 
 - Actions a test starts together, such as two clicks at once, land together. The second used to wait until the bot was done with the first.
+- Deleting a channel deletes its webhooks.
 - A webhook's token has the length Discord gives it, which discord.js checks in a webhook's url.
 
 ## 0.8.0

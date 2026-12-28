@@ -91,6 +91,22 @@ export function threadNameError(
   ]);
 }
 
+/**
+ * resources/channel#thread-metadata-object: `auto_archive_duration` "can be set to: 60, 1440, 4320,
+ * 10080". The test guild answered 5 with this code and message, in a new thread and in an edit (2026-12-27).
+ */
+export function threadDurationError(value: unknown): RestResponse | undefined {
+  if (value == null || [60, 1440, 4320, 10_080].includes(Number(value)))
+    return undefined;
+  return formError([
+    {
+      path: ["auto_archive_duration"],
+      code: "ENUM_TYPE_COERCE",
+      message: `Value "${value}" is not a valid enum value.`,
+    },
+  ]);
+}
+
 // resources/channel#modify-channel-json-params-guild-channel: name 1-100 characters, topic 0-1024
 // (4096 in a forum, not modelled), rate_limit_per_user 0-21600. Field codes inferred, as above.
 export function channelEditError(

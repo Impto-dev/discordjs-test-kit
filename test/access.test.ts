@@ -9,6 +9,7 @@ import {
   PermissionFlagsBits,
   type GuildTextBasedChannel,
   type TextChannel,
+  type ThreadAutoArchiveDuration,
   type ThreadChannel,
 } from "discord.js";
 import { expect, it } from "vitest";
@@ -57,6 +58,8 @@ async function world(permissions = 0n, setUp?: (discord: Discord) => void) {
     text,
   };
 }
+
+const GIF = "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 
 const code = (number: number) => expect.objectContaining({ code: number });
 
@@ -296,6 +299,39 @@ it("changes nothing in an archived thread, which a member's post opens again", a
   mod.post(handle, { content: "Done here." });
 });
 
+it("keeps an archived thread's messages and reactions, Manage Messages or not", async () => {
+  const { general, start, text } = await world(
+    Permission.CreatePublicThreads |
+      Permission.AddReactions |
+      Permission.ManageMessages,
+  );
+  await start();
+  const thread = await text(general).threads.create({ name: "help" });
+  const [one, two] = [await thread.send("1"), await thread.send("2")];
+  const reaction = await one.react("👍");
+  await thread.setArchived(true);
+
+  await expect(reaction.remove()).rejects.toEqual(code(50083));
+  await expect(one.reactions.removeAll()).rejects.toEqual(code(50083));
+  await expect(thread.bulkDelete([one, two])).rejects.toEqual(code(50083));
+  expect((await thread.messages.fetch()).size).toBe(2);
+});
+
+it("refuses a thread duration Discord doesn't have", async () => {
+  const { general, start, text } = await world(Permission.CreatePublicThreads);
+  await start();
+  const { threads } = text(general);
+  const odd = 5 as ThreadAutoArchiveDuration;
+  const thread = await threads.create({ name: "help" });
+
+  await expect(thread.setAutoArchiveDuration(odd)).rejects.toEqual(code(50035));
+  await expect(
+    threads.create({ name: "help", autoArchiveDuration: odd }),
+  ).rejects.toEqual(code(50035));
+  await thread.setAutoArchiveDuration(60);
+  expect(thread.autoArchiveDuration).toBe(60);
+});
+
 it("lets a bot reopen a member's thread, sending settings back as they were, and change nothing else", async () => {
   const { discord, general, alice, client, start } = await world();
   await start();
@@ -402,6 +438,26 @@ it("keeps a server emoji's id in a reaction, and refuses what isn't an emoji", a
 
   await expect(message.react(":thumbsup:")).rejects.toEqual(code(10014));
   expect(() => alice.react(shown!, "pog")).toThrow("it isn't an emoji");
+});
+
+it("reacts with an animated server emoji, and refuses more than one emoji", async () => {
+  const { general, client, start, text } = await world(
+    Permission.AddReactions | Permission.CreateGuildExpressions,
+  );
+  await start();
+  const emoji = await text(general).guild.emojis.create({
+    attachment: `data:image/gif;base64,${GIF}`,
+    name: "party",
+  });
+  const message = await text(general).send("Party");
+
+  const reaction = await message.react(emoji);
+  expect(reaction.emoji).toMatchObject({ id: emoji.id, animated: true });
+  await reaction.users.remove(client.user!.id);
+  await expect(message.react("👍👍")).rejects.toEqual(code(10014));
+  await expect(message.react("👍 junk")).rejects.toEqual(code(10014));
+  await message.react("👩🏽‍💻");
+  await message.react("🇨🇦");
 });
 
 it("lets a moderator delete a member's message, and says so in the audit log", async () => {
@@ -515,6 +571,11 @@ it("lets members start threads, on a message, in a channel or in private", async
   });
 
   const question = alice.post(general, { content: "It crashes" });
+  expect(() =>
+    alice.startThread(question, "Secret", {
+      private: true,
+    }),
+  ).toThrow("always public");
   const onMessage = bob.startThread(question, "Crash");
   const own = alice.startThread(general, "Plans");
   // The bot isn't in a member's private thread, so it hears nothing of it.

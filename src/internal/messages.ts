@@ -202,6 +202,8 @@ export function registerMessageRoutes(
           50034,
           "A message provided was too old to bulk delete",
         );
+      const archived = archivedAnswer(channel);
+      if (archived) return archived;
       const deleted = mock
         .historyIn(channel)
         .filter((m) => ids.includes(m.id))
@@ -306,6 +308,8 @@ export function registerMessageRoutes(
         Permission.ManageMessages,
       );
       if (refused) return refused;
+      const denied = archivedAnswer(channel);
+      if (denied) return denied;
       const emoji = reactionEmoji(state, message, req.params.emoji!);
       if (!emoji) return unknownEmoji();
       if (state.clearReactions(message, emoji))
@@ -329,6 +333,8 @@ export function registerMessageRoutes(
         Permission.ManageMessages,
       );
       if (refused) return refused;
+      const denied = archivedAnswer(channel);
+      if (denied) return denied;
       if (state.clearReactions(message))
         announceReaction(
           GatewayDispatchEvents.MessageReactionRemoveAll,

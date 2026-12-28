@@ -498,6 +498,11 @@ it("sets a thread's slow mode, pin and invitations with Manage Threads", async (
   expect(post.flags.has(ChannelFlags.Pinned)).toBe(true);
   expect(() => mock.archiveThread(thread)).toThrow(/pinned/);
   await expect(post.setInvitable(false)).rejects.toThrow();
+  const { thread: next } = mock.as(alice).forumPost(forum, { title: "FAQ" });
+  const second = (await client.channels.fetch(
+    next.id,
+  )) as PublicThreadChannel<true>;
+  await expect(second.pin()).rejects.toMatchObject({ code: 30047 });
 
   // Archiving unpins it, so a bot that reopens it has to pin it again.
   await post.setArchived(true);

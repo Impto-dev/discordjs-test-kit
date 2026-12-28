@@ -12,7 +12,7 @@ import {
   type RESTPostAPIChannelMessagesThreadsJSONBody,
   type RESTPostAPIChannelThreadsJSONBody,
 } from "discord-api-types/v10";
-import { threadNameError } from "./limits.js";
+import { threadDurationError, threadNameError } from "./limits.js";
 import { newMessage } from "./message-body.js";
 import type { DiscordMock } from "./mock.js";
 import { computePermissions, Permission } from "./payloads.js";
@@ -178,8 +178,10 @@ export function registerThreadRoutes(
       const denied = refuse(parent, Permission.CreatePublicThreads);
       if (denied) return denied;
       const name = body?.name ?? "";
-      const badName = threadNameError(name);
-      if (badName) return badName;
+      const badField =
+        threadNameError(name) ??
+        threadDurationError(body?.auto_archive_duration);
+      if (badField) return badField;
       if (state.channels.has(message.id))
         return respond.error(
           400,
@@ -227,8 +229,10 @@ export function registerThreadRoutes(
       );
       if (denied) return denied;
       const name = body?.name ?? "";
-      const badName = threadNameError(name);
-      if (badName) return badName;
+      const badField =
+        threadNameError(name) ??
+        threadDurationError(body?.auto_archive_duration);
+      if (badField) return badField;
       const thread = openThread(mock, {
         type,
         parent,
@@ -270,8 +274,10 @@ export function registerThreadRoutes(
       const meta = thread.thread_metadata!;
       if (meta.archived && body.archived !== false) return archivedThread();
       const forum = state.requireChannel(thread.parent_id!);
-      const badName = threadNameError(body.name);
-      if (badName) return badName;
+      const badField =
+        threadNameError(body.name) ??
+        threadDurationError(body.auto_archive_duration);
+      if (badField) return badField;
       const slowmode = body.rate_limit_per_user ?? 0;
       if (!Number.isInteger(slowmode) || +slowmode < 0 || +slowmode > 21_600)
         return respond.invalidFormBody();
@@ -310,6 +316,21 @@ export function registerThreadRoutes(
         if (moderates || (edits && (meta.locked || thread.owner_id !== bot)))
           return respond.missingAccess();
       }
+      // One pinned post a forum: the code is Discord's table's, the limit of one the app's (inferred, not checked).
+      const pinned =
+        flags & ~(thread.flags ?? 0) & ChannelFlags.Pinned &&
+        [...state.channels.values()].some(
+          (post) =>
+            "thread_metadata" in post &&
+            post.parent_id === forum.id &&
+            ((post.flags ?? 0) & ChannelFlags.Pinned) !== 0,
+        );
+      if (pinned)
+        return respond.error(
+          400,
+          30047,
+          "Maximum number of pinned threads in a forum channel has been reached",
+        );
       if ("applied_tags" in body) {
         if (forum.type !== ChannelType.GuildForum) return wrongChannelType();
         const badTags = tagsError(
@@ -451,8 +472,10 @@ export function registerThreadRoutes(
     const denied = refuse(forum, Permission.SendMessages);
     if (denied) return denied;
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const badName = threadNameError(body.name ?? "");
-    if (badName) return badName;
+    const badField =
+      threadNameError(body.name ?? "") ??
+      threadDurationError(body?.auto_archive_duration);
+    if (badField) return badField;
     const { answer, post } = newMessage(mock, {
       route: "forum",
       channel: forum,

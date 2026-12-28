@@ -1464,6 +1464,11 @@ export class DiscordMock {
         : isPrivate
           ? ChannelType.PrivateThread
           : ChannelType.PublicThread;
+    // Start Thread from Message: in a text channel "creates a PUBLIC_THREAD".
+    if (isPrivate && message)
+      throw new Error(
+        `discordjs-test-kit: a thread started from a message is always public; ${user.username} can start a private one from the channel`,
+      );
     if (
       (parent.type !== ChannelType.GuildText &&
         parent.type !== ChannelType.GuildAnnouncement) ||
