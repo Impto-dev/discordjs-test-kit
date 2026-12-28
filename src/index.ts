@@ -81,6 +81,12 @@ export type StageChannel<G extends string = string> = Handle<"stage", G>;
 export type Forum<G extends string = string> = Handle<"forum", G>;
 /** A thread, such as a forum post. */
 export type Thread<G extends string = string> = Handle<"thread", G>;
+/** Anywhere members write: a text channel, a thread, or the chat of a voice or stage channel. */
+export type ChatChannel<G extends string = string> =
+  | TextChannel<G>
+  | Thread<G>
+  | VoiceChannel<G>
+  | StageChannel<G>;
 /** A role. Members pick it in a role select. */
 export type Role<G extends string = string> = Handle<"role", G>;
 /** A custom emoji, which members upload with `member.addEmoji`. */
@@ -168,7 +174,7 @@ export interface Member<G extends string = string> extends Handle<"member", G> {
    * ```
    */
   runCommand(
-    channel: TextChannel<G> | Thread<G>,
+    channel: ChatChannel<G>,
     command: string,
     options?: Record<string, OptionValue<G>>,
     form?: Form<G>,
@@ -184,7 +190,7 @@ export interface Member<G extends string = string> extends Handle<"member", G> {
    * ```
    */
   typeInOption(
-    channel: TextChannel<G> | Thread<G>,
+    channel: ChatChannel<G>,
     command: string,
     option: string,
     typed: string | number,
@@ -200,7 +206,7 @@ export interface Member<G extends string = string> extends Handle<"member", G> {
    * ```
    */
   runUserCommand(
-    channel: TextChannel<G> | Thread<G>,
+    channel: ChatChannel<G>,
     command: string,
     member: Member<G>,
     form?: Form<G>,
@@ -216,7 +222,7 @@ export interface Member<G extends string = string> extends Handle<"member", G> {
    * ```
    */
   runMessageCommand(
-    channel: TextChannel<G> | Thread<G>,
+    channel: ChatChannel<G>,
     command: string,
     message: Message<G>,
     form?: Form<G>,
@@ -279,7 +285,7 @@ export interface Member<G extends string = string> extends Handle<"member", G> {
    * await discord.waitForMessage(generalChannel, "pong");
    * ```
    */
-  post(channel: TextChannel<G> | Thread<G>, message: UserMessage): Message<G>;
+  post(channel: ChatChannel<G>, message: UserMessage): Message<G>;
   /**
    * Sends the bot a direct message. The bot needs the DirectMessages intent (and Partials.Channel)
    * to hear it, as on Discord. Read its answer with `discord.waitForDM(member, …)`.
@@ -351,7 +357,7 @@ export interface Member<G extends string = string> extends Handle<"member", G> {
    * Starts typing in `channel`. The bot hears `typingStart` with GuildMessageTyping.
    * @example alice.startTyping(general);
    */
-  startTyping(channel: TextChannel<G> | Thread<G>): void;
+  startTyping(channel: ChatChannel<G>): void;
   /**
    * Turns off DMs from server members, as a privacy setting: the bot's DMs to them fail with 50007.
    * @example alice.closeDMs(); await alice.runCommand(general, "remind-me"); // the bot should say it can't DM
@@ -574,7 +580,7 @@ export interface BotMember<G extends string = string> extends Member<G> {
    * statusBot.post(alertsChannel, { embeds: [{ title: "API down" }] });
    * ```
    */
-  post(channel: TextChannel<G> | Thread<G>, message: BotMessage): Message<G>;
+  post(channel: ChatChannel<G>, message: BotMessage): Message<G>;
 }
 
 /** How `discord.member` makes someone join. */
@@ -1176,6 +1182,29 @@ class Discord {
   }
 
   /**
+   * Waits for a voice channel in `guild` whose name contains `name` (or matches it when it's a
+   * RegExp), such as the room a bot makes for whoever joins. Resolves with the newest match; rejects
+   * after 2 seconds, naming the server's voice channels.
+   * @example alice.joinVoice(lobby); const room = await discord.waitForVoiceChannel(server, "Alice's room");
+   */
+  async waitForVoiceChannel<G extends string>(
+    guild: Guild<G>,
+    name: string | RegExp,
+  ): Promise<VoiceChannel<G>> {
+    const record = this.g(guild);
+    return this.waitForNamed(name, `voice channel in ${record.name}`, {
+      all: () =>
+        record.channelIds
+          .map((id) => this.mock.state.requireChannel(id))
+          .filter((c) => c.type === ChannelType.GuildVoice),
+      list: (names) =>
+        names.length
+          ? `Voice channels there: ${names.join(", ")}`
+          : "It has no voice channels",
+    });
+  }
+
+  /**
    * Waits for a role in `guild` whose name contains `name` (or matches it when it's a RegExp), such
    * as one the bot creates, so a moderator can give, edit or move it. Resolves with the newest match;
    * rejects after 2 seconds, naming the server's roles.
@@ -1293,9 +1322,7 @@ class Discord {
    * expect(discord.messages(generalChannel).map((m) => m.content)).toEqual(["!ping", "pong"]);
    * ```
    */
-  messages<G extends string>(
-    channel: TextChannel<G> | Thread<G>,
-  ): Message<G>[] {
+  messages<G extends string>(channel: ChatChannel<G>): Message<G>[] {
     return this.mock.historyIn(channel.id) as Message<G>[];
   }
 
@@ -1324,7 +1351,7 @@ class Discord {
    * @example await discord.waitForMessage(leaderboardChannel, /Bobby/);
    */
   async waitForMessage<G extends string>(
-    channel: TextChannel<G> | Thread<G>,
+    channel: ChatChannel<G>,
     text: string | RegExp,
   ): Promise<Message<G>> {
     return (await this.waitForWritten(
@@ -1429,7 +1456,7 @@ class MemberActor {
    * While no command at all is registered where `channel` is, wait for the bot to register some,
    * up to the usual 2 seconds. One registered already means a wrong name fails at once.
    */
-  private async untilCommandsRegistered(channel: TextChannel | Thread) {
+  private async untilCommandsRegistered(channel: ChatChannel) {
     const where = this.mock.state.requireChannel(channel.id);
     const guildId = "guild_id" in where ? where.guild_id : undefined;
     const registered = () =>
@@ -1443,7 +1470,7 @@ class MemberActor {
   }
 
   async runCommand(
-    channel: TextChannel | Thread,
+    channel: ChatChannel,
     command: string,
     options: Record<string, OptionValue> = {},
     form?: Form,
@@ -1462,7 +1489,7 @@ class MemberActor {
   }
 
   async typeInOption(
-    channel: TextChannel | Thread,
+    channel: ChatChannel,
     command: string,
     option: string,
     typed: string | number,
@@ -1481,7 +1508,7 @@ class MemberActor {
   }
 
   async runUserCommand(
-    channel: TextChannel | Thread,
+    channel: ChatChannel,
     command: string,
     member: Member,
     form?: Form,
@@ -1500,7 +1527,7 @@ class MemberActor {
   }
 
   async runMessageCommand(
-    channel: TextChannel | Thread,
+    channel: ChatChannel,
     command: string,
     message: APIMessage,
     form?: Form,
@@ -1574,7 +1601,7 @@ class MemberActor {
     return this.mock.as(this.user()).submitForm(run, form).reply();
   }
 
-  post(channel: TextChannel | Thread, message: BotMessage): APIMessage {
+  post(channel: ChatChannel, message: BotMessage): APIMessage {
     return this.actor().sendMessage(
       this.mock.state.requireChannel(channel.id),
       message,
@@ -1645,7 +1672,7 @@ class MemberActor {
     this.actor().endStage(this.mock.state.requireChannel(stage.id));
   }
 
-  startTyping(channel: TextChannel | Thread): void {
+  startTyping(channel: ChatChannel): void {
     this.actor().startTyping(this.mock.state.requireChannel(channel.id));
   }
 

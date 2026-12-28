@@ -58,9 +58,9 @@ alice.joinVoice(challengesChannel);
 // Joining another server's voice channel
 // @ts-expect-error
 alice.joinVoice(discord.voiceChannel(otherServer, "lobby"));
-// Running a command in a voice channel's chat isn't modelled
+// Starting a thread in a voice channel
 // @ts-expect-error
-void alice.runCommand(discord.voiceChannel(server, "lobby"), "join");
+alice.startThread(discord.voiceChannel(server, "lobby"), "help");
 // Overriding a command for a member of another server
 // @ts-expect-error
 discord.setCommandPermissions(server, "join", [{ target: carol, allow: true }]);

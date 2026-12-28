@@ -127,6 +127,15 @@ export const neededIn = (channel: APIChannel, needed: bigint) =>
     : needed;
 
 /**
+ * Whether `perms` open `channel`, seen by a user already. "For voice and stage channels, denying the CONNECT
+ * permission also implicitly denies other permissions" (topics/permissions#implicit-permissions).
+ */
+export const opens = (channel: APIChannel, perms: bigint) =>
+  (channel.type !== ChannelType.GuildVoice &&
+    channel.type !== ChannelType.GuildStageVoice) ||
+  (perms & Permission.Connect) !== 0n;
+
+/**
  * What a member who isn't a bot holds beyond what the World gives @everyone. A new Discord server lets
  * everyone do these (the test guild's @everyone has them all), but the bot has to be granted them here,
  * so that a permission missing from its invite shows. A channel overwrite still takes them away.

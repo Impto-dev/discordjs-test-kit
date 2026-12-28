@@ -3,11 +3,13 @@ import {
   GatewayDispatchEvents,
   GatewayIntentBits,
   type APIVoiceState,
+  type APIChannel,
 } from "discord-api-types/v10";
 import type { DiscordMock } from "./mock.js";
 import { computePermissions, Permission } from "./payloads.js";
 import { respond, type RestHandler } from "./rest.js";
 import type { GuildRecord } from "./state.js";
+import { VOICE_REGIONS } from "./voice-regions.js";
 
 // Voice states, the members' and the bot's. Sources: discord-api-docs resources/voice (the voice
 // state object, Get Current User Voice State, Get User Voice State),
@@ -123,6 +125,24 @@ function voiceSessions(
 }
 
 /**
+ * Whether `channel` has no place left for `userId`. Move Members lets them in anyway: "Allows for moving
+ * of members between voice channels" and, in the Discord app, joining a full one (inferred for members).
+ */
+export function isFull(
+  { state }: DiscordMock,
+  guild: GuildRecord,
+  userId: string,
+  channel: APIChannel,
+) {
+  const limit = "user_limit" in channel ? (channel.user_limit ?? 0) : 0;
+  const inside = [...(state.voiceStates.get(guild.id)?.values() ?? [])].filter(
+    (v) => v.channel_id === channel.id && v.user_id !== userId,
+  ).length;
+  const perms = computePermissions(state, guild, userId, channel);
+  return limit > 0 && inside >= limit && !(perms & Permission.MoveMembers);
+}
+
+/**
  * The bot's op 4 (topics/voice-connections#retrieving-voice-server-information): with a
  * channel_id, VOICE_STATE_UPDATE (the bot's, with its session_id, under GUILD_VOICE_STATES, so
  * @discordjs/voice needs that intent) then VOICE_SERVER_UPDATE with a new token and the fake
@@ -165,11 +185,7 @@ export async function botVoiceStateUpdate(
   const needed = Permission.ViewChannel | Permission.Connect;
   if ((perms & needed) !== needed)
     return void mock.rest.gap("joining voice without View Channel and Connect");
-  const limit = "user_limit" in channel ? (channel.user_limit ?? 0) : 0;
-  const inside = [...(state.voiceStates.get(guild.id)?.values() ?? [])].filter(
-    (v) => v.channel_id === channel.id && v.user_id !== bot,
-  ).length;
-  if (limit > 0 && inside >= limit && !(perms & Permission.MoveMembers)) return;
+  if (isFull(mock, guild, bot, channel)) return;
   const endpoint = await mock.voiceServer.endpoint();
   setVoiceState(mock, guild, bot, {
     channelId: channel.id,
@@ -328,25 +344,3 @@ export function registerVoiceRoutes(
     }),
   );
 }
-
-const region = (id: string, name: string, optimal = false) => ({
-  id,
-  name,
-  custom: false,
-  deprecated: false,
-  optimal,
-});
-const VOICE_REGIONS = [
-  region("brazil", "Brazil"),
-  region("hongkong", "Hong Kong"),
-  region("india", "India"),
-  region("japan", "Japan"),
-  region("rotterdam", "Rotterdam"),
-  region("singapore", "Singapore"),
-  region("southafrica", "South Africa"),
-  region("sydney", "Sydney"),
-  region("us-central", "US Central"),
-  region("us-east", "US East"),
-  region("us-south", "US South"),
-  region("us-west", "US West", true),
-];

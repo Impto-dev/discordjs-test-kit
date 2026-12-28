@@ -4,6 +4,7 @@ import { PNG, requester, value, type Observation } from "./scenarios.js";
 import type { Target } from "./targets.js";
 
 const ADD_REACTIONS = 1n << 6n;
+const CONNECT = 1n << 20n;
 const VIEW_CHANNEL = 1n << 10n;
 const SEND_MESSAGES = 1n << 11n;
 const EMBED_LINKS = 1n << 14n;
@@ -457,6 +458,58 @@ export async function runAccessScenarios(
       ),
     );
     await call("PUT", `${guild}/members/${bot}/roles/${second.id}`);
+
+    // A voice channel has a chat. Without Connect there, what's left? The role gives it back for the sweep.
+    const voiceId = idOf(
+      await makeChannel({
+        type: 2,
+        permission_overwrites: [
+          { ...everyone, deny: String(CONNECT) },
+          { id: role.id, type: 0, allow: String(CONNECT), deny: "0" },
+        ],
+      }),
+    );
+    const voice = `/channels/${voiceId}`;
+    out.voiceChatSend = await call("POST", `${voice}/messages`, text);
+    const inVoice = `${voice}/messages/${idOf(out.voiceChatSend)}`;
+    out.voiceChatRead = await call("GET", `${voice}/messages`);
+    out.voiceChatThread = await call("POST", `${inVoice}/threads`, {
+      name: "contract",
+    });
+    out.stageOutsideCommunity = await makeChannel({ type: 13 });
+    out.connectLostEvents = tell(await heard(() => holds("DELETE")));
+    out.noConnectGet = await call("GET", voice);
+    out.noConnectListed = value(
+      ((await call("GET", `${guild}/channels`)).body as { id: string }[]).some(
+        ({ id }) => id === voiceId,
+      ),
+    );
+    out.noConnectSend = await call("POST", `${voice}/messages`, text);
+    out.noConnectRead = await call("GET", `${voice}/messages`);
+    out.noConnectReadOne = await call("GET", inVoice);
+    out.noConnectEdit = await call("PATCH", inVoice, { content: "edited" });
+    out.noConnectReact = await call(
+      "PUT",
+      `${inVoice}/reactions/${thumbsUp}/@me`,
+    );
+    out.noConnectDeleteMessage = await call("DELETE", inVoice);
+    out.noConnectRename = await call("PATCH", voice, { user_limit: 3 });
+    out.noConnectAllowSelf = await call("PUT", `${voice}/permissions/${bot}`, {
+      type: 1,
+      allow: String(CONNECT),
+      deny: "0",
+    });
+    out.noConnectOverwrites = await call("PATCH", voice, {
+      permission_overwrites: [],
+    });
+    out.noConnectStatus = await call("PUT", `${voice}/voice-status`, {
+      status: "x",
+    });
+    out.noConnectInvite = await call("POST", `${voice}/invites`, {});
+    out.noConnectMove = await call("PATCH", `${guild}/channels`, [
+      { id: voiceId, position: 3 },
+    ]);
+    out.noConnectDelete = await call("DELETE", voice);
   } finally {
     await sweep();
   }

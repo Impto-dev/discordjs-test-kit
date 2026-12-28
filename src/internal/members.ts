@@ -230,7 +230,9 @@ export function registerMemberRoutes(
           return rest.gap(
             "moving a member to a channel that isn't a voice channel in the guild",
           );
-        const denied = mock.checkBotPerms(channel, Permission.Connect);
+        const denied = mock.checkBotPerms(channel, Permission.Connect, {
+          unconnected: true,
+        });
         if (denied) return denied;
       }
       if (voiceChange.length > 0 && !voiceStateOf(mock, guild, userId))

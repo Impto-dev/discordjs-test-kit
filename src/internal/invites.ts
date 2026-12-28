@@ -179,6 +179,7 @@ export function registerInviteRoutes(
       const denied = mock.checkBotPerms(
         channel,
         Permission.CreateInstantInvite,
+        { unconnected: true },
       );
       if (denied) return denied;
       const body = (req.body ?? {}) as Record<string, unknown>;

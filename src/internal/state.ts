@@ -449,6 +449,7 @@ export class DiscordState extends EventEmitter<{
       flags: 0 as ChannelFlags,
     } satisfies APIChannel;
     this.channels.set(channel.id, channel);
+    this.messages.set(channel.id, []);
     guild.channelIds.push(channel.id);
     return channel;
   }
@@ -526,7 +527,7 @@ export class DiscordState extends EventEmitter<{
       last_message_id: null,
       rate_limit_per_user: input.rateLimitPerUser ?? 0,
       message_count: 0,
-      member_count: 1,
+      member_count: 0,
       total_message_sent: 0,
       flags: 0 as ChannelFlags,
       // Left out of a post without tags (contract run 52033176819).
@@ -546,7 +547,9 @@ export class DiscordState extends EventEmitter<{
     this.channels.set(thread.id, thread);
     this.messages.set(thread.id, []);
     this.threadMemberIds.set(thread.id, new Map());
-    this.addThreadMember(thread.id, input.ownerId);
+    // A webhook that starts a post isn't in it: the test guild counted no member (2026-12-27).
+    if (this.users.has(input.ownerId))
+      this.addThreadMember(thread.id, input.ownerId);
     this.emit("threadCreate", thread);
     return thread;
   }

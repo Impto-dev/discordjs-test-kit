@@ -36,7 +36,13 @@ import {
   type RESTPostAPIInteractionCallbackJSONBody,
   type RESTPutAPIChannelPermissionJSONBody,
 } from "discord-api-types/v10";
-import { neededIn, permissionsIn, reachesThread } from "./access.js";
+import {
+  neededIn,
+  opens,
+  permissionsIn,
+  reachesThread,
+  sees,
+} from "./access.js";
 import { messageFile } from "./attachments.js";
 import {
   auditDeletion,
@@ -107,6 +113,7 @@ import { VoiceServer } from "./voice-server.js";
 import {
   botVoiceStateUpdate,
   registerVoiceRoutes,
+  isFull,
   setVoiceState,
 } from "./voice.js";
 import { registerWebhookRoutes } from "./webhooks.js";
@@ -538,7 +545,7 @@ export class DiscordMock {
 
   /**
    * `user` joins voice channel `channel`, moves to it, or leaves voice with null. They need View
-   * Channel and Connect there, as the Discord app does; a full channel (user_limit) isn't modelled.
+   * Channel and Connect there, as the Discord app does, and a place left or Move Members.
    */
   joinVoice(guild: GuildRecord, user: APIUser, channel: APIChannel | null) {
     if (channel) {
@@ -547,6 +554,10 @@ export class DiscordMock {
       if ((perms & needed) !== needed)
         throw new Error(
           `discordjs-test-kit: ${user.username} can't join ${channel.name ?? channel.id} without View Channel and Connect`,
+        );
+      if (isFull(this, guild, user.id, channel))
+        throw new Error(
+          `discordjs-test-kit: ${user.username} can't join ${channel.name ?? channel.id}: it's full`,
         );
     }
     if (!channel && !this.state.voiceStates.get(guild.id)?.has(user.id))
@@ -2060,7 +2071,8 @@ export class DiscordMock {
       throw new Error(
         `discordjs-test-kit: ${user.username} isn't in the private thread "${(channel as { name?: string }).name}"; the bot adds them with thread.members.add`,
       );
-    const missing = neededIn(channel, needed) & ~held;
+    const connects = opens(channel, held) ? 0n : Permission.Connect;
+    const missing = connects || neededIn(channel, needed) & ~held;
     if (missing) {
       const until = member.communication_disabled_until;
       const why =
@@ -2430,7 +2442,7 @@ export class DiscordMock {
         const channels = guild.channelIds.map((id) => state.channels.get(id)!);
         const viewable = new Set(
           channels
-            .filter((c) => !this.checkBotPerms(c, 0n))
+            .filter((c) => sees(state, state.bot.id, c))
             .flatMap((c) => ("parent_id" in c ? [c.id, c.parent_id] : [c.id])),
         );
         return respond.json(channels.filter((c) => viewable.has(c.id)));
@@ -2459,7 +2471,7 @@ export class DiscordMock {
         }[];
         const held = computePermissions(state, guild, state.bot.id);
         const changes = [];
-        for (const entry of entries) {
+        for (const [i, entry] of entries.entries()) {
           const channel = entry.id ? state.channels.get(entry.id) : undefined;
           if (
             !channel ||
@@ -2482,6 +2494,8 @@ export class DiscordMock {
               parent.guild_id !== guild.id)
           )
             return respond.invalidFormBody();
+          const invalid = channelEditError({ position: entry.position }, [i]);
+          if (invalid) return invalid;
           changes.push({ channel, entry, parent });
         }
         for (const { channel, entry, parent } of changes) {
@@ -2502,7 +2516,8 @@ export class DiscordMock {
     // docs.discord.food/resources/channel#create-guild-channel: MANAGE_CHANNELS; "only permissions
     // you have in the guild can be allowed/denied" in permission_overwrites, and MANAGE_ROLES there
     // "is only possible for guild administrators". Fires CHANNEL_CREATE. Text, voice, category,
-    // stage and forum channels; another type, or a param not listed here, is a Gap.
+    // stage and forum channels (Discord answers 50024 to a stage outside a Community server, which the
+    // World can't make: the bot may create one anywhere); another type, or a param not listed here, is a Gap.
     rest.route(
       "POST",
       "/guilds/:guildId/channels",
@@ -2526,8 +2541,8 @@ export class DiscordMock {
           "topic",
           "nsfw",
           "rate_limit_per_user",
-          "user_limit",
-          "bitrate",
+          ...VOICE_FIELDS,
+          "position",
           "parent_id",
           "permission_overwrites",
         ];
@@ -2541,8 +2556,7 @@ export class DiscordMock {
         if (typeof body.name !== "string") return respond.invalidFormBody();
         // Discord trims the name: the contract run's "  contract-spaced  " came back without spaces.
         body.name = body.name.trim();
-        if (typeof body.name === "string") body.name = body.name.trim();
-        const invalid = channelEditError(body);
+        const invalid = channelEditError({ ...body, type });
         if (invalid) return invalid;
         const parent =
           typeof body.parent_id === "string"
@@ -2584,13 +2598,7 @@ export class DiscordMock {
                     stage: type === ChannelType.GuildStageVoice,
                   });
         Object.assign(channel, {
-          ...pick(body, [
-            "topic",
-            "nsfw",
-            "rate_limit_per_user",
-            "user_limit",
-            "bitrate",
-          ]),
+          ...channelFields(body, type),
           ...(parent ? { parent_id: parent.id } : {}),
           // Without any, or with an empty list, it starts with its category's (test guild, 2026-12-27).
           permission_overwrites: overwrites.length
@@ -2683,6 +2691,8 @@ export class DiscordMock {
           "topic",
           "nsfw",
           "rate_limit_per_user",
+          "position",
+          ...VOICE_FIELDS,
           "parent_id",
           "permission_overwrites",
           "lock_permissions",
@@ -2700,7 +2710,7 @@ export class DiscordMock {
             (overwrites ? Permission.ManageRoles : 0n),
         );
         if (denied) return denied;
-        const invalid = channelEditError(body);
+        const invalid = channelEditError({ ...body, type: channel.type });
         if (invalid) return invalid;
         const guild = state.requireGuild(channel.guild_id!);
         const parentId =
@@ -2735,7 +2745,7 @@ export class DiscordMock {
             ? structuredClone(overwritesOf(parent))
             : undefined;
         Object.assign(channel, {
-          ...pick(body, ["name", "topic", "nsfw", "rate_limit_per_user"]),
+          ...channelFields(body, channel.type),
           ...("parent_id" in body ? { parent_id: parent?.id ?? null } : {}),
         });
         // No doc lists lock_permissions on Modify Channel (discord.js's setParent sends it). The
@@ -3538,9 +3548,15 @@ export class DiscordMock {
 
   /**
    * The refusal the bot gets in `channel` without `needed`. VIEW_CHANNEL first: without it "other
-   * channel permissions are effectively ignored" (docs.discord.food/topics/permissions).
+   * channel permissions are effectively ignored" (docs.discord.food/topics/permissions). In a voice or
+   * stage channel CONNECT comes next, with the same answer: the test guild refused every request about one
+   * without it, giving itself CONNECT back included, but for a new invite (2026-12-27). That's `unconnected`.
    */
-  checkBotPerms(channel: APIChannel, needed: bigint) {
+  checkBotPerms(
+    channel: APIChannel,
+    needed: bigint,
+    { unconnected = false }: { unconnected?: boolean } = {},
+  ) {
     if (!("guild_id" in channel) || !channel.guild_id) return undefined;
     const guild = this.state.requireGuild(channel.guild_id);
     const perms = computePermissions(
@@ -3554,6 +3570,7 @@ export class DiscordMock {
       !reachesThread(this.state, this.state.bot.id, channel)
     )
       return respond.missingAccess();
+    if (!unconnected && !opens(channel, perms)) return respond.missingAccess();
     const missing = neededIn(channel, needed) & ~perms;
     // The test guild answers a missing Send Messages in Threads as if the thread weren't there.
     if (missing & Permission.SendMessagesInThreads)
@@ -3598,6 +3615,33 @@ const sameOverwrites = (a: APIOverwrite[], b: APIOverwrite[]) =>
   );
 
 /** The fields of `body` named in `keys` that it has. */
+/** What only a voice or stage channel has. */
+const VOICE_FIELDS = [
+  "user_limit",
+  "bitrate",
+  "rtc_region",
+  "video_quality_mode",
+];
+
+/** The fields a channel of `type` takes from `body`. Discord ignoring a voice field elsewhere is inferred. */
+const channelFields = (body: Record<string, unknown>, type: ChannelType) => {
+  const isVoice =
+    type === ChannelType.GuildVoice || type === ChannelType.GuildStageVoice;
+  const defaults = { user_limit: 0, bitrate: 64_000, video_quality_mode: 1 };
+  const picked = pick(body, [
+    "name",
+    "topic",
+    "nsfw",
+    "rate_limit_per_user",
+    "position",
+    ...(isVoice ? VOICE_FIELDS : []),
+  ]);
+  for (const [field, value] of Object.entries(defaults))
+    if (field in picked) picked[field] ??= value;
+  if (picked.position === null) delete picked.position;
+  return picked;
+};
+
 function pick(body: Record<string, unknown>, keys: string[]) {
   return Object.fromEntries(
     keys.filter((k) => k in body).map((k) => [k, body[k]]),

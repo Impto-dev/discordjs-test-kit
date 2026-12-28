@@ -1,5 +1,6 @@
 import { ChannelType, ComponentType } from "discord-api-types/v10";
 import type { RestResponse } from "./rest.js";
+import { isVoiceRegion } from "./voice-regions.js";
 
 // Discord's length and count limits, and the form error it answers past them.
 // A message body's: discord-api-docs resources/message (Create Message params, "Embed Limits":
@@ -92,17 +93,21 @@ export function threadNameError(
 
 // resources/channel#modify-channel-json-params-guild-channel: name 1-100 characters, topic 0-1024
 // (4096 in a forum, not modelled), rate_limit_per_user 0-21600. Field codes inferred, as above.
-export function channelEditError(body: {
-  name?: unknown;
-  topic?: unknown;
-  rate_limit_per_user?: unknown;
-  position?: unknown;
-  user_limit?: unknown;
-  bitrate?: unknown;
-  rtc_region?: unknown;
-  video_quality_mode?: unknown;
-  type?: unknown;
-}): RestResponse | undefined {
+export function channelEditError(
+  body: {
+    name?: unknown;
+    topic?: unknown;
+    rate_limit_per_user?: unknown;
+    position?: unknown;
+    user_limit?: unknown;
+    bitrate?: unknown;
+    rtc_region?: unknown;
+    video_quality_mode?: unknown;
+    type?: unknown;
+  },
+  /** Where the channel is in the request, when it holds several. */
+  at: number[] = [],
+): RestResponse | undefined {
   const problems: Problem[] = [];
   const { name, topic, rate_limit_per_user: slowmode } = body;
   if (typeof name === "string" && (name.length < 1 || name.length > 100))
@@ -132,13 +137,13 @@ export function channelEditError(body: {
     if (n == null) return;
     if (typeof n !== "number" || n < min)
       problems.push({
-        path: [field],
+        path: [...at, field],
         code: "NUMBER_TYPE_MIN",
         message: `int32 value should be greater than or equal to ${min}.`,
       });
     else if (n > max)
       problems.push({
-        path: [field],
+        path: [...at, field],
         code: "NUMBER_TYPE_MAX",
         message: `int32 value should be less than or equal to ${max}.`,
       });
@@ -147,6 +152,13 @@ export function channelEditError(body: {
   range("user_limit", 0, isStage ? 10_000 : 99);
   range("bitrate", 8000, isStage ? 64_000 : 96_000);
   range("video_quality_mode", 1, 2);
+  // A region Discord doesn't have got 50035 from the test guild (2026-12-27).
+  if (body.rtc_region != null && !isVoiceRegion(body.rtc_region))
+    problems.push({
+      path: ["rtc_region"],
+      code: "BASE_TYPE_CHOICES",
+      message: "Value must be one of the voice regions.",
+    });
   return formError(problems);
 }
 
