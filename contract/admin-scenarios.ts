@@ -178,6 +178,10 @@ export async function runAdminScenarios(
         `/webhooks/${other.id}/${other.token}`,
       );
 
+    const noRule = `${guild}/auto-moderation/rules/1`;
+    out.unknownAutoModRule = await call("GET", noRule);
+    out.editUnknownAutoModRule = await call("PATCH", noRule, { name: NAME });
+    out.deleteUnknownAutoModRule = await call("DELETE", noRule);
     // AutoMod: a disabled keyword rule nobody can trip.
     out.createAutomodRule = await call(
       "POST",

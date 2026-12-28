@@ -252,6 +252,32 @@ export async function runAccessScenarios(
       }),
     );
     out.ownPostPin = await edit(postId, { flags: 2 });
+    // The forum's own settings.
+    const setTags = (...tags: object[]) =>
+      edit(forum, { available_tags: tags });
+    out.forumTags = await setTags(
+      { name: "bug", emoji_name: "🐛" },
+      { name: "solved", moderated: true },
+    );
+    out.forumTagTwice = await setTags({ name: "bug" }, { name: "bug" });
+    out.forumTagNameless = await setTags({});
+    out.forumTagLong = await setTags({ name: "x".repeat(51) });
+    out.forumTagBadEmoji = await setTags({ name: "bug", emoji_name: "nope" });
+    out.forumTagNoSuchEmoji = await setTags({ name: "bug", emoji_id: "1" });
+    out.forumTooManyTags = await setTags(
+      ...Array.from({ length: 21 }, (_, i) => ({ name: `tag ${i}` })),
+    );
+    out.forumSettings = await edit(forum, {
+      flags: 16,
+      topic: "x".repeat(4096),
+      default_reaction_emoji: { emoji_name: "👍" },
+      default_sort_order: 1,
+      default_forum_layout: 2,
+      default_thread_rate_limit_per_user: 5,
+      default_auto_archive_duration: 60,
+    });
+    out.forumBadLayout = await edit(forum, { default_forum_layout: 7 });
+    out.stageOutsideCommunity = await makeChannel({ type: 13 });
 
     // A private thread the bot left.
     const secret = idOf(

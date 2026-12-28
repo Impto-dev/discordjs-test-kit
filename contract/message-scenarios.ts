@@ -128,6 +128,10 @@ export async function runMessageScenarios(
         components: [{ type: 10, content: everything }],
       }),
     );
+    out.componentsV2WithoutFlag = await post({
+      flags: QUIET,
+      components: [{ type: 10, content: "contract" }],
+    });
     out.pingConflict = await ping({
       allowed_mentions: { parse: ["users"], users: [bot] },
     });
