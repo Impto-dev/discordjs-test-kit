@@ -214,6 +214,21 @@ it("refuses a bot that logged in with another token", async () => {
   await expect(started).rejects.toThrow("a token that isn't discord.token");
 });
 
+it("refuses a bot on a discord.js too old to say it's ready", async () => {
+  // Arrange: the User-Agent an old discord.js sends (its Options.js).
+  const discord = await createDiscord();
+  const client = new Client({ intents: [], ...discord.clientOptions });
+  client.options.rest!.userAgentAppendix = "discord.js/14.19.2 Node.js/22.0.0";
+
+  // Act
+  const started = discord.start(client);
+
+  // Assert
+  await expect(started).rejects.toThrow(
+    "the bot runs discord.js 14.19.2, and the kit needs 14.26.4 or newer",
+  );
+});
+
 it("logs in a bot whose client picked up another DISCORD_TOKEN but never logged in", async () => {
   // Arrange: discord.js copies DISCORD_TOKEN into client.token when the client is built.
   vi.stubEnv("DISCORD_TOKEN", "from-the-bot-env");

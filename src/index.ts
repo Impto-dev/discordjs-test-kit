@@ -587,6 +587,19 @@ const BY_DISCORD = [
 ];
 
 /**
+ * discord.js has said "clientReady" since 14.22 (its Events.js), so with an older one `start` would wait for
+ * ever. The version is in the User-Agent every client sends (its Options.js).
+ */
+function refuseOldDiscordJs(client: Client) {
+  const agent = client.options.rest?.userAgentAppendix ?? "";
+  const [, version, minor] = /discord\.js\/(14\.(\d+)\S*)/.exec(agent) ?? [];
+  if (version && Number(minor) < 22)
+    throw new Error(
+      `discordjs-test-kit: the bot runs discord.js ${version}, and the kit needs 14.26.4 or newer. Update it, or look for a second copy in node_modules`,
+    );
+}
+
+/**
  * A fake Discord for one test. Build the server, `start` your bot, act as members, then read what
  * the bot did. It shuts down when the test ends, and fails the test if the bot sent a request the kit doesn't model.
  */
@@ -817,6 +830,7 @@ class Discord {
       appOwner?: Member | undefined;
     } = {},
   ): Promise<void> {
+    refuseOldDiscordJs(client);
     this.client = client;
     this.markAction();
     hookCollectors(client);

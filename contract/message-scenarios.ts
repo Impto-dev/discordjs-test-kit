@@ -117,6 +117,11 @@ export async function runMessageScenarios(
     out.pingUsersReach = reachOf(
       await ping({ allowed_mentions: { parse: ["users"] } }),
     );
+    // What a client with `allowedMentions: { repliedUser: false }`, or an empty one, sends.
+    out.pingRepliedUserOnlyReach = reachOf(
+      await ping({ allowed_mentions: { replied_user: false } }),
+    );
+    out.pingEmptyAllowedReach = reachOf(await ping({ allowed_mentions: {} }));
     out.pingInTextDisplayReach = reachOf(
       await post({
         flags: QUIET | IS_COMPONENTS_V2,

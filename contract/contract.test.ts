@@ -303,6 +303,8 @@ describe("scenarios against the mock", () => {
       pingByDefaultReach: 111,
       pingNobodyReach: 0,
       pingUsersReach: 10,
+      pingRepliedUserOnlyReach: 0,
+      pingEmptyAllowedReach: 0,
       pingInTextDisplayReach: 111,
       pingConflict: 400,
       pingUnknownKind: 400,
