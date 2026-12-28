@@ -326,3 +326,17 @@ it("starts a post in a forum, and wants to know which post to write in", async (
     inText.send({ content: "hi", threadName: "no" }),
   ).rejects.toMatchObject({ code: 220003 });
 });
+
+it("takes a channel's webhooks with it", async () => {
+  const { guild, general } = await start(
+    Permission.ManageWebhooks | Permission.ManageChannels,
+  );
+  const channel = client.channels.cache.get(general.id) as TextChannel;
+  const webhook = await channel.createWebhook({ name: "Relay" });
+  await channel.delete();
+
+  await expect(webhook.send("hi")).rejects.toMatchObject({ code: 10015 });
+  const left = await client.guilds.cache.get(guild.id)!.fetchWebhooks();
+  expect(left.size).toBe(0);
+  mock.assertNoUnhandledRequests();
+});

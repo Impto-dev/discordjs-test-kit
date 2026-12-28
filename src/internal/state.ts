@@ -358,12 +358,14 @@ export class DiscordState extends EventEmitter<{
     if (!member.roles.includes(roleId)) member.roles.push(roleId);
   }
 
-  /** Deletes a channel, and the threads in it. */
+  /** Deletes a channel, with its threads and webhooks. */
   deleteChannel(id: string): APIChannel {
     const channel = this.requireChannel(id);
     for (const thread of [...this.channels.values()])
       if ("thread_metadata" in thread && thread.parent_id === id)
         this.deleteChannel(thread.id);
+    for (const [webhookId, webhook] of this.webhooks)
+      if (webhook.channelId === id) this.webhooks.delete(webhookId);
     this.channels.delete(id);
     for (const message of this.messages.get(id) ?? [])
       this.parts.delete(message.id);
