@@ -292,8 +292,33 @@ it("changes nothing in an archived thread, which a member's post opens again", a
   });
   mod.lockThread(handle);
   expect(() => alice.post(handle, { content: "hi" })).toThrow("is locked");
-  await expect(thread.send("hi")).rejects.toEqual(code(160005));
+  await expect(thread.send("hi")).rejects.toEqual(code(50001));
   mod.post(handle, { content: "Done here." });
+});
+
+it("lets a thread's creator lock it, and then nothing but edit what they wrote", async () => {
+  const { discord, general, alice, start, text } = await world(
+    Permission.CreatePublicThreads,
+  );
+  await start();
+  const thread = await text(general).threads.create({ name: "help" });
+  const sent = await thread.send("Hi");
+  await thread.setLocked(true);
+
+  await sent.edit("Closed");
+  await expect(thread.send("hi")).rejects.toEqual(code(50001));
+  await expect(thread.setArchived(true)).rejects.toEqual(code(50001));
+  await expect(thread.setLocked(false)).rejects.toEqual(code(50001));
+
+  const closed = await text(general).threads.create({ name: "closed" });
+  await closed.edit({ archived: true, locked: true });
+  await expect(closed.send("hi")).rejects.toEqual(code(50001));
+  await expect(closed.setArchived(false)).rejects.toEqual(code(160005));
+
+  alice.startThread(general, "hers");
+  await discord.waitForIdle();
+  const hers = text(general).threads.cache.find((t) => t.name === "hers")!;
+  await expect(hers.setLocked(true)).rejects.toEqual(code(50001));
 });
 
 it("closes a private thread to a bot that left it", async () => {
@@ -463,4 +488,43 @@ it("writes a message when the bot adds a member to a thread, or takes them out",
     [MessageType.RecipientRemove, client.user!.id, alice.id],
     [MessageType.RecipientAdd, client.user!.id, alice.id],
   ]);
+});
+
+it("lets members start threads, on a message, in a channel or in private", async () => {
+  const { discord, general, staff, alice, bob, client, heard, start } =
+    await world();
+  discord.deny(staff, "everyone", Permission.CreatePublicThreads);
+  await start();
+  const started: string[] = [];
+  client.on(Events.ThreadCreate, (thread, isNew) => {
+    started.push(`${thread.name} by ${thread.ownerId} ${isNew}`);
+  });
+
+  const question = alice.post(general, { content: "It crashes" });
+  const onMessage = bob.startThread(question, "Crash");
+  const own = alice.startThread(general, "Plans");
+  // The bot isn't in a member's private thread, so it hears nothing of it.
+  const secret = alice.startThread(general, "Secret", { private: true });
+  alice.post(own, { content: "Friday?" });
+  alice.post(secret, { content: "a surprise" });
+  await discord.waitForIdle();
+
+  expect(onMessage.id).toBe(question.id);
+  expect(started).toEqual([
+    `Crash by ${bob.id} true`,
+    `Plans by ${alice.id} true`,
+  ]);
+  expect(heard).not.toContain("THREAD_MEMBER_UPDATE");
+  expect(client.channels.cache.has(secret.id)).toBe(false);
+  const channel = client.channels.cache.get(general.id) as TextChannel;
+  const said = (await channel.messages.fetch({ limit: 1 })).first()!;
+  expect([said.type, said.content, said.author.id, said.hasThread]).toEqual([
+    MessageType.ThreadCreated,
+    "Plans",
+    alice.id,
+    true,
+  ]);
+  expect(() => bob.post(secret, { content: "?" })).toThrow(/isn't in the/);
+  expect(() => bob.startThread(question, "Again")).toThrow(/already has a/);
+  expect(() => bob.startThread(staff, "Plans")).toThrow(/CreatePublicThreads/);
 });

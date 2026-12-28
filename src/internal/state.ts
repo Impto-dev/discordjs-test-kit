@@ -123,6 +123,8 @@ export interface WebhookRecord {
   channelId: string;
   creatorId: string;
   name: string;
+  /** The hash of its picture. */
+  avatar?: string | null | undefined;
   /** Incoming webhooks only; a channel follower webhook has none. */
   token?: string;
   /** The announcement channel a channel follower webhook copies posts from. */

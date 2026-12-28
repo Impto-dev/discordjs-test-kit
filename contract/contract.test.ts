@@ -400,7 +400,7 @@ describe("scenarios against the mock", () => {
       rejoinPrivateThread: 403,
       removeCustomReaction: 204,
       sendInLeftPrivateThread: 403,
-      systemMessagesInChannel: 281010,
+      systemMessagesInChannel: 28281010,
       systemMessagesInStarted: 31,
       systemMessagesInThread: 14101010,
       systemMessagesList: 200,
@@ -417,6 +417,27 @@ describe("scenarios against the mock", () => {
       threadTypingWithoutSendInThreads: 403,
       unarchiveWithoutSendInThreads: 403,
       unarchiveWithoutSendMessages: 200,
+      ownThreadReopenWithFlags: 200,
+      ownThreadSameSettings: 200,
+      ownThreadSlowmode: 403,
+      ownThreadSlowmodeTooLong: 400,
+      ownThreadLock: 200,
+      ownThreadLocked: 1,
+      ownLockedDuration: 403,
+      ownLockedSend: 403,
+      ownLockedEdit: 200,
+      ownLockedArchive: 403,
+      ownLockedReopen: 200,
+      ownThreadUnlock: 403,
+      ownThreadUnlocked: 1,
+      ownThreadReopenUnlock: 403,
+      ownThreadClose: 200,
+      ownClosedSend: 403,
+      ownClosedEdit: 400,
+      ownClosedReopen: 403,
+      publicThreadInvitable: 400,
+      textThreadPin: 400,
+      ownPostPin: 403,
     });
     expect(responses.sendWithoutPermission!.body).toMatchObject({
       code: 50013,
@@ -578,6 +599,20 @@ describe("admin scenarios against the mock", () => {
       webhookPingNobodyReach: 0,
       webhookPingReach: 10,
       webhookRefusedName: 400,
+      webhookAvatar: 200,
+      webhookAvatarKept: 1,
+      webhookAvatarOnMessage: 1,
+      webhookAvatarBroken: 200,
+      webhookAvatarBrokenKept: 0,
+      webhookAvatarRemoved: 0,
+      threadSlowmode: 403,
+      privateThreadInvitable: 200,
+      pinPost: 403,
+      pinPostFlags: 0,
+      archivePinnedPost: 200,
+      archivePinnedPostFlags: 0,
+      reopenPostPinned: 403,
+      reopenPostPinnedFlags: 0,
     });
   }, 20_000);
 });
@@ -585,8 +620,8 @@ describe("admin scenarios against the mock", () => {
 describe.skipIf(!TOKEN)("mock against real Discord", () => {
   it(
     "agrees on statuses, error codes and shapes",
-    // About 40s on a quiet day; each 429 can wait up to 3 retries, and a timeout skips the cleanup.
-    { timeout: 240_000 },
+    // About two minutes on a quiet day; each 429 can wait up to 3 retries, and a timeout skips the cleanup.
+    { timeout: 360_000 },
     async () => {
       const discord = await observe(await discordTarget(TOKEN!, GUILD));
       const mock = await observe(await mockTarget());
@@ -598,7 +633,7 @@ describe.skipIf(!TOKEN)("mock against real Discord", () => {
 describe.skipIf(!ADMIN_TOKEN)("admin bot: mock against real Discord", () => {
   it(
     "agrees on statuses, error codes and shapes",
-    { timeout: 240_000 },
+    { timeout: 360_000 },
     async () => {
       const real = await discordTarget(ADMIN_TOKEN!, GUILD, ADMIN_INTENTS);
       const discord = await observeAdmin(real);

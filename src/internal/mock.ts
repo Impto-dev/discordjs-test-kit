@@ -7,6 +7,7 @@ import {
   ApplicationCommandType,
   ButtonStyle,
   ApplicationCommandOptionType,
+  ChannelFlags,
   ChannelType,
   ComponentType,
   GatewayDispatchEvents,
@@ -60,6 +61,7 @@ import {
   choicesLimitError,
   formError,
   modalLimitError,
+  threadNameError,
 } from "./limits.js";
 import { banUser, kickMember, registerMemberRoutes } from "./members.js";
 import { messageEdit, newMessage } from "./message-body.js";
@@ -96,6 +98,8 @@ import {
   registerThreadRoutes,
   archivedAnswer,
   lockedAnswer,
+  openThread,
+  setArchived,
   unarchive,
 } from "./threads.js";
 import { announceTyping, registerTypingRoute } from "./typing.js";
@@ -575,8 +579,12 @@ export class DiscordMock {
     const record = this.state.requireChannel(thread.id);
     if (!("thread_metadata" in record) || !record.thread_metadata)
       throw new Error(`discordjs-test-kit: ${thread.id} is not a thread`);
-    record.thread_metadata.archived = true;
-    record.thread_metadata.archive_timestamp = new Date().toISOString();
+    // "A pinned thread will not auto-archive" (topics/threads).
+    if ((record.flags ?? 0) & ChannelFlags.Pinned)
+      throw new Error(
+        `discordjs-test-kit: ${record.name} is pinned, so Discord never archives it for inactivity`,
+      );
+    setArchived(record, true);
     this.gateway.dispatch(
       GatewayDispatchEvents.ThreadUpdate,
       record,
@@ -1039,6 +1047,11 @@ export class DiscordMock {
         forum: APIChannel,
         post: UserMessage & { title: string; tags?: string[] },
       ) => this.userPostsInForum(user, forum, post),
+      /** Starts a thread in `parent`, or from `message` there. */
+      startThread: (
+        parent: APIChannel,
+        thread: { name: string; isPrivate?: boolean; message?: APIMessage },
+      ) => this.userStartsThread(user, parent, thread),
       slashCommand: (
         channel: APIChannel,
         name: string,
@@ -1152,21 +1165,16 @@ export class DiscordMock {
    * locked by a moderator"; in a locked one, only those with Manage Threads write.
    */
   private userOpensThread(user: APIUser, channel: APIChannel) {
-    this.requireUnlocked(user, channel, "post");
-    if ("thread_metadata" in channel && channel.thread_metadata?.archived)
-      unarchive(this, channel);
-  }
-
-  /** topics/threads: only those with Manage Threads write or edit messages in a locked thread. */
-  private requireUnlocked(user: APIUser, channel: APIChannel, action: string) {
     if (
       "thread_metadata" in channel &&
       channel.thread_metadata?.locked &&
       !(permissionsIn(this.state, user, channel) & Permission.ManageThreads)
     )
       throw new Error(
-        `discordjs-test-kit: ${user.username} can't ${action}: the thread "${(channel as { name?: string }).name}" is locked`,
+        `discordjs-test-kit: ${user.username} can't post: the thread "${(channel as { name?: string }).name}" is locked`,
       );
+    if ("thread_metadata" in channel && channel.thread_metadata?.archived)
+      unarchive(this, channel);
   }
 
   /**
@@ -1185,7 +1193,6 @@ export class DiscordMock {
         `discordjs-test-kit: ${user.username} can't edit ${shown(message)}: it's not theirs`,
       );
     this.requireUnarchived(user, channel, `edit ${shown(message)}`);
-    this.requireUnlocked(user, channel, `edit ${shown(message)}`);
     const written = content.trim();
     const updated = this.state.updateMessage(channel.id, message.id, {
       content: written,
@@ -1418,6 +1425,61 @@ export class DiscordMock {
     );
     const message = this.userSendsMessage(user, thread, post, thread.id);
     return { thread, message };
+  }
+
+  /**
+   * Starts a thread in a text or announcement channel, or from `message` in one. topics/permissions:
+   * CREATE_PUBLIC_THREADS, or CREATE_PRIVATE_THREADS.
+   */
+  private userStartsThread(
+    user: APIUser,
+    parent: APIChannel,
+    {
+      name,
+      isPrivate = false,
+      message,
+    }: { name: string; isPrivate?: boolean; message?: APIMessage },
+  ) {
+    const type =
+      parent.type === ChannelType.GuildAnnouncement
+        ? ChannelType.AnnouncementThread
+        : isPrivate
+          ? ChannelType.PrivateThread
+          : ChannelType.PublicThread;
+    if (
+      (parent.type !== ChannelType.GuildText &&
+        parent.type !== ChannelType.GuildAnnouncement) ||
+      (isPrivate && type !== ChannelType.PrivateThread)
+    )
+      throw new Error(
+        `discordjs-test-kit: a ${isPrivate ? "private " : ""}thread can't start in ${parent.name}`,
+      );
+    this.requireMembership(
+      user,
+      parent,
+      isPrivate
+        ? Permission.CreatePrivateThreads
+        : Permission.CreatePublicThreads,
+      "start a thread",
+    );
+    if (threadNameError(name))
+      throw new Error(
+        `discordjs-test-kit: a thread's name has 1 to 100 characters, and "${name}" has ${name.length}`,
+      );
+    if (message) {
+      this.requireVisibleTo(user, message);
+      if (this.state.channels.has(message.id))
+        throw new Error(
+          `discordjs-test-kit: ${shown(message)} already has a thread`,
+        );
+    }
+    return openThread(this, {
+      type,
+      parent,
+      name,
+      ownerId: user.id,
+      ...(message ? { message } : {}),
+    });
   }
 
   /** `name` is the command as a user types it: "ladder", or "admin-config set" for a subcommand. */
@@ -2808,9 +2870,7 @@ export class DiscordMock {
         const channel = state.channels.get(req.params.channelId!);
         if (!channel) return respond.unknownChannel();
         const denied =
-          this.checkBotPerms(channel, 0n) ??
-          lockedAnswer(this, channel) ??
-          archivedAnswer(channel);
+          this.checkBotPerms(channel, 0n) ?? archivedAnswer(channel);
         if (denied) return denied;
         const message = this.historyIn(channel).find(
           (m) => m.id === req.params.messageId,

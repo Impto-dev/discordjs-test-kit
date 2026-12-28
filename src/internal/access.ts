@@ -135,7 +135,9 @@ const MEMBER_EXTRAS =
   Permission.AddReactions |
   Permission.AttachFiles |
   Permission.EmbedLinks |
-  Permission.CreateInstantInvite;
+  Permission.CreateInstantInvite |
+  Permission.CreatePublicThreads |
+  Permission.CreatePrivateThreads;
 
 /** What `user` can do in the guild channel `channel`. */
 export const permissionsIn = (

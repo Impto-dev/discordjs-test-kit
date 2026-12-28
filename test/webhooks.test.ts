@@ -65,6 +65,25 @@ it("creates a webhook, posts through it under another name, lists it and deletes
   mock.assertNoUnhandledRequests();
 });
 
+it("gives a webhook a picture, which its messages carry", async () => {
+  const { channel } = await start(Permission.ManageWebhooks);
+  // A 1x1 PNG, as discord.js sends an image: a data URI.
+  const picture =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+  const webhook = await channel.createWebhook({
+    name: "Relay",
+    avatar: picture,
+  });
+
+  expect(webhook.avatar).toMatch(/^[0-9a-f]{32}$/);
+  expect((await webhook.send("hi")).author.avatar).toBe(webhook.avatar);
+  await webhook.edit({ avatar: null });
+  expect(webhook.avatar).toBeNull();
+  await webhook.edit({ avatar: picture });
+  expect((await channel.fetchWebhooks()).first()!.avatar).toBe(webhook.avatar);
+  mock.assertNoUnhandledRequests();
+});
+
 it("sends through a WebhookClient built from the webhook's id and token", async () => {
   const { general, channel } = await start(Permission.ManageWebhooks);
   const { id, token } = await channel.createWebhook({ name: "Logs" });

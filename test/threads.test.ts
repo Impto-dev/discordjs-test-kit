@@ -1,6 +1,7 @@
 import { once } from "node:events";
 import type { APIThreadChannel } from "discord-api-types/v10";
 import {
+  ChannelFlags,
   ChannelType,
   Client,
   DiscordAPIError,
@@ -9,6 +10,7 @@ import {
   MessageFlags,
   Routes,
   type ForumChannel,
+  type PublicThreadChannel,
   type TextChannel,
 } from "discord.js";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -205,7 +207,7 @@ it("unarchives a thread the bot posts in, but refuses a locked one without Manag
     await client.rest
       .post(Routes.channelMessages(locked.id), { body: { content: "bump" } })
       .catch((e: unknown) => e),
-  ).toMatchObject({ code: 50083 });
+  ).toMatchObject({ code: 50001 });
 });
 
 it("adds a member the bot mentions in its private thread, so they can answer there", async () => {
@@ -477,4 +479,30 @@ it("leaves archived private threads out of the public list", async () => {
 
   // Assert
   expect(archived.threads.size).toBe(0);
+});
+
+it("sets a thread's slow mode, pin and invitations with Manage Threads", async () => {
+  const { forum, alice } = await start();
+  const { thread } = mock.as(alice).forumPost(forum, { title: "Rules" });
+  const post = (await client.channels.fetch(
+    thread.id,
+  )) as PublicThreadChannel<true>;
+  await expect(post.setRateLimitPerUser(5)).rejects.toMatchObject({
+    code: 50001,
+  });
+  mock.grantBot(Permission.ManageThreads);
+
+  await post.setRateLimitPerUser(5);
+  await post.pin();
+  expect(post.rateLimitPerUser).toBe(5);
+  expect(post.flags.has(ChannelFlags.Pinned)).toBe(true);
+  expect(() => mock.archiveThread(thread)).toThrow(/pinned/);
+  await expect(post.setInvitable(false)).rejects.toThrow();
+
+  // Archiving unpins it, so a bot that reopens it has to pin it again.
+  await post.setArchived(true);
+  expect(post.flags.has(ChannelFlags.Pinned)).toBe(false);
+  await post.edit({ archived: false, flags: ChannelFlags.Pinned });
+  expect(post.flags.has(ChannelFlags.Pinned)).toBe(true);
+  mock.assertNoUnhandledRequests();
 });

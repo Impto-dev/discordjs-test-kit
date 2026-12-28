@@ -37,24 +37,28 @@ export const archivedAnswer = (channel: APIChannel) =>
     : undefined;
 
 /**
- * The refusal for writing or editing in a locked thread without MANAGE_THREADS: "Users won't be able to
- * create or update messages in locked threads" (topics/threads). The code is the code table's
- * "This thread is locked"; which route gives it is inferred, not checked.
+ * The refusal for writing in a locked thread without MANAGE_THREADS, as the test guild gave it. It let
+ * the bot edit its own message there, against topics/threads (2026-12-27).
  */
 export const lockedAnswer = (mock: DiscordMock, channel: APIChannel) =>
   "thread_metadata" in channel &&
   channel.thread_metadata?.locked &&
   mock.checkBotPerms(channel, Permission.ManageThreads)
-    ? channel.thread_metadata.archived
-      ? archivedThread()
-      : respond.error(403, 160005, "This thread is locked")
+    ? respond.missingAccess()
     : undefined;
+
+/** Archives or reopens `channel`. "Archiving that thread will unset the flag" PINNED (topics/threads). */
+export function setArchived(channel: APIChannel, archived: boolean) {
+  const thread = channel as APIThreadChannel;
+  const meta = thread.thread_metadata!;
+  meta.archived = archived;
+  meta.archive_timestamp = new Date().toISOString();
+  if (archived) thread.flags = (thread.flags ?? 0) & ~ChannelFlags.Pinned;
+}
 
 /** Opens the archived thread `channel` again: THREAD_UPDATE. */
 export function unarchive(mock: DiscordMock, channel: APIChannel) {
-  const meta = (channel as APIThreadChannel).thread_metadata!;
-  meta.archived = false;
-  meta.archive_timestamp = new Date().toISOString();
+  setArchived(channel, false);
   mock.gateway.dispatch(
     GatewayDispatchEvents.ThreadUpdate,
     channel,
@@ -63,7 +67,7 @@ export function unarchive(mock: DiscordMock, channel: APIChannel) {
 }
 
 /**
- * A message Discord writes by itself in `channel`, in the bot's name because the bot did what it tells.
+ * A message Discord writes by itself in `channel`, in the name of who did what it tells: the bot, or `by`.
  * The types, fields and order are what the test guild sent on 2026-12-27.
  */
 export function writeSystemMessage(
@@ -71,15 +75,17 @@ export function writeSystemMessage(
   channel: APIChannel,
   {
     member,
+    by = mock.state.bot.id,
     ...message
   }: Pick<MessageInput, "type" | "content" | "about" | "id"> & {
     /** The user it names. */
     member?: string;
+    by?: string;
   },
 ) {
   const written = mock.state.createMessage({
     channelId: channel.id,
-    authorId: mock.state.bot.id,
+    authorId: by,
     ...message,
   });
   if (member) written.mentions = [mock.state.requireUser(member)];
@@ -180,26 +186,14 @@ export function registerThreadRoutes(
           160004,
           "A thread has already been created for this message",
         );
-      const thread = state.createThread({
-        id: message.id,
+      const thread = openThread(mock, {
         type,
-        parentId: parent.id,
+        parent,
+        message,
         name,
         ownerId: bot,
         autoArchiveDuration: body?.auto_archive_duration,
         rateLimitPerUser: body?.rate_limit_per_user ?? undefined,
-      });
-      markThreaded(message, thread);
-      announceCreate(thread);
-      // The thread then opens on a message that points at the one it started from.
-      writeSystemMessage(mock, thread, {
-        type: MessageType.ThreadStarterMessage,
-        about: {
-          type: MessageReferenceType.Default,
-          guild_id: (thread as APIThreadChannel).guild_id!,
-          channel_id: parent.id,
-          message_id: message.id,
-        },
       });
       return respond.json(withBotMember(thread), 201);
     }),
@@ -235,40 +229,21 @@ export function registerThreadRoutes(
       const name = body?.name ?? "";
       const badName = threadNameError(name);
       if (badName) return badName;
-      const thread = state.createThread({
+      const thread = openThread(mock, {
         type,
-        parentId: parent.id,
+        parent,
         name,
         ownerId: bot,
         autoArchiveDuration: body?.auto_archive_duration,
         rateLimitPerUser: body?.rate_limit_per_user ?? undefined,
-        invitable:
-          type === ChannelType.PrivateThread
-            ? (body?.invitable ?? true)
-            : undefined,
+        invitable: body?.invitable,
       });
-      // The channel says a public thread started, in a message with the thread's id.
-      if (type !== ChannelType.PrivateThread)
-        markThreaded(
-          writeSystemMessage(mock, parent, {
-            id: thread.id,
-            type: MessageType.ThreadCreated,
-            content: name,
-            about: {
-              type: MessageReferenceType.Default,
-              guild_id: (thread as APIThreadChannel).guild_id!,
-              channel_id: thread.id,
-            },
-          }),
-          thread,
-        );
-      announceCreate(thread);
       return respond.json(withBotMember(thread), 201);
     }),
   );
 
   // docs (Modify Channel, thread): name/archived/auto_archive_duration need MANAGE_THREADS or being
-  // the creator; locked and rate_limit_per_user need MANAGE_THREADS; "Requires the thread to have
+  // the creator; rate_limit_per_user needs MANAGE_THREADS; "Requires the thread to have
   // archived set to false or be set to false in the request"; a locked thread only unarchives with
   // MANAGE_THREADS (topics/threads). Fires THREAD_UPDATE.
   rest.route(
@@ -286,30 +261,57 @@ export function registerThreadRoutes(
         "auto_archive_duration",
         "locked",
         "applied_tags",
+        "rate_limit_per_user",
+        "invitable",
+        "flags",
       ];
       const other = Object.keys(body).find((key) => !known.includes(key));
       if (other) return rest.gap(`PATCH thread ${other}`);
       const meta = thread.thread_metadata!;
       if (meta.archived && body.archived !== false) return archivedThread();
-      const onlyUnarchive =
-        Object.keys(body).length === 1 &&
-        body.archived === false &&
-        !meta.locked;
-      const needsManage =
-        "locked" in body ||
-        // "If locked is true, then MANAGE_THREADS is required to make changes".
-        meta.locked ||
-        (!onlyUnarchive && thread.owner_id !== bot);
-      const denied = refuse(
-        thread,
-        Permission.SendMessagesInThreads |
-          (needsManage ? Permission.ManageThreads : 0n),
-      );
-      if (denied) return denied;
+      const forum = state.requireChannel(thread.parent_id!);
       const badName = threadNameError(body.name);
       if (badName) return badName;
+      const slowmode = body.rate_limit_per_user ?? 0;
+      if (!Number.isInteger(slowmode) || +slowmode < 0 || +slowmode > 21_600)
+        return respond.invalidFormBody();
+      // "only available on private threads"; "PINNED can only be set for threads in forum and media
+      // channels". The test guild refused both this way, before looking at permissions (2026-12-27).
+      if ("invitable" in body && thread.type !== ChannelType.PrivateThread)
+        return wrongChannelType();
+      const flags = Number(body.flags ?? thread.flags ?? 0);
+      if (flags & ~ChannelFlags.Pinned) return rest.gap("PATCH thread flags");
+      if (flags && forum.type !== ChannelType.GuildForum)
+        return wrongChannelType();
+      const denied = refuse(thread, Permission.SendMessagesInThreads);
+      if (denied) return denied;
+      // Only what changes counts: the test guild let the bot send a thread's own settings back without
+      // MANAGE_THREADS, and refused new ones with 50001. It let the thread's creator lock it, against
+      // the docs, and then refused them every change to it, unlocking included (2026-12-27).
+      const locks = body.locked === true && !meta.locked;
+      const moderates =
+        ("rate_limit_per_user" in body &&
+          slowmode !== (thread.rate_limit_per_user ?? 0)) ||
+        flags !== (thread.flags ?? 0);
+      const edits =
+        ("name" in body && body.name !== thread.name) ||
+        ("archived" in body && body.archived !== meta.archived) ||
+        ("auto_archive_duration" in body &&
+          body.auto_archive_duration !== meta.auto_archive_duration) ||
+        ("invitable" in body && body.invitable !== meta.invitable) ||
+        ("locked" in body && body.locked !== meta.locked) ||
+        "applied_tags" in body;
+      const reopens =
+        meta.archived && Object.keys(body).every((key) => key === "archived");
+      if (!(botPerms(thread) & Permission.ManageThreads)) {
+        // Reopening a locked one had an answer of its own.
+        if (meta.locked && meta.archived)
+          return respond.error(403, 160005, "Thread is locked");
+        if (moderates || (meta.locked && edits)) return respond.missingAccess();
+        if (edits && !reopens && thread.owner_id !== bot)
+          return locks ? respond.missingAccess() : respond.missingPermissions();
+      }
       if ("applied_tags" in body) {
-        const forum = state.requireChannel(thread.parent_id!);
         if (forum.type !== ChannelType.GuildForum) return wrongChannelType();
         const badTags = tagsError(
           forum,
@@ -330,10 +332,12 @@ export function registerThreadRoutes(
           content: name,
         });
       }
-      if (typeof body.archived === "boolean") {
-        meta.archived = body.archived;
-        meta.archive_timestamp = new Date().toISOString();
-      }
+      if ("rate_limit_per_user" in body)
+        thread.rate_limit_per_user = Number(slowmode);
+      if (typeof body.invitable === "boolean") meta.invitable = body.invitable;
+      if ("flags" in body) thread.flags = flags;
+      if (typeof body.archived === "boolean")
+        setArchived(thread, body.archived);
       if (typeof body.locked === "boolean") meta.locked = body.locked;
       if (typeof body.auto_archive_duration === "number")
         meta.auto_archive_duration = body.auto_archive_duration as never;
@@ -343,7 +347,8 @@ export function registerThreadRoutes(
         GatewayIntentBits.Guilds,
       );
       // Its own message moves the bot's place in the thread: the test guild sent this after a rename.
-      if (renamed && state.threadMember(thread.id, bot)) announceOwn(thread);
+      if (renamed && state.threadMember(thread.id, bot))
+        announceOwn(mock, thread);
       return respond.json(withBotMember(thread));
     }),
   );
@@ -480,51 +485,115 @@ export function registerThreadRoutes(
         (body.rate_limit_per_user as number | null | undefined) ?? undefined,
       appliedTags: tags,
     });
-    announceCreate(thread);
+    announceCreate(mock, thread);
     const starter = post({ id: thread.id, channelId: thread.id });
     return respond.json({ ...withBotMember(thread), message: starter }, 201);
-  }
-
-  /** `message` now has `thread`: MESSAGE_UPDATE, without an edit's `edited_timestamp`. */
-  function markThreaded(message: APIMessage, thread: APIChannel) {
-    Object.assign(message, {
-      flags: (message.flags ?? 0) | MessageFlags.HasThread,
-      thread,
-    });
-    state.emit("messageUpdate", message);
-    // Discord's MESSAGE_UPDATE here leaves `thread` out, though the message has it over REST
-    // (contract run 8).
-    const { thread: _, ...dispatched } = message;
-    gateway.dispatchMessage("MESSAGE_UPDATE", dispatched as typeof message);
   }
 
   const withBotMember = (thread: APIChannel) => ({
     ...thread,
     member: state.threadMember(thread.id, bot),
   });
+}
 
-  // The creator also gets THREAD_MEMBER_UPDATE for its own membership: real Discord sent it in
-  // contract run 7 (gateway-events#thread-member-update: "the thread member object for the current
-  // user").
-  function announceCreate(thread: APIChannel) {
-    gateway.dispatch(
-      GatewayDispatchEvents.ThreadCreate,
-      { ...thread, newly_created: true },
-      GatewayIntentBits.Guilds,
-    );
-    announceOwn(thread);
-  }
+/** `message` now has `thread`: MESSAGE_UPDATE, without an edit's `edited_timestamp`. */
+function markThreaded(
+  mock: DiscordMock,
+  message: APIMessage,
+  thread: APIChannel,
+) {
+  Object.assign(message, {
+    flags: (message.flags ?? 0) | MessageFlags.HasThread,
+    thread,
+  });
+  mock.state.emit("messageUpdate", message);
+  // Discord's MESSAGE_UPDATE here leaves `thread` out, though the message has it over REST
+  // (contract run 8).
+  const { thread: _, ...dispatched } = message;
+  mock.gateway.dispatchMessage("MESSAGE_UPDATE", dispatched as typeof message);
+}
 
-  function announceOwn(thread: APIChannel) {
-    gateway.dispatch(
+// The creator also gets THREAD_MEMBER_UPDATE for its own membership: real Discord sent it in
+// contract run 7 (gateway-events#thread-member-update: "the thread member object for the current
+// user").
+function announceCreate(mock: DiscordMock, thread: APIChannel) {
+  mock.gateway.dispatch(
+    GatewayDispatchEvents.ThreadCreate,
+    { ...thread, newly_created: true },
+    GatewayIntentBits.Guilds,
+  );
+  announceOwn(mock, thread);
+}
+
+/** The bot's place in `thread`, when it's in it. */
+function announceOwn(mock: DiscordMock, thread: APIChannel) {
+  const member = mock.state.threadMember(thread.id, mock.state.bot.id);
+  if (member)
+    mock.gateway.dispatch(
       GatewayDispatchEvents.ThreadMemberUpdate,
-      {
-        ...state.threadMember(thread.id, bot),
-        guild_id: (thread as APIThreadChannel).guild_id,
-      },
+      { ...member, guild_id: (thread as APIThreadChannel).guild_id },
       GatewayIntentBits.Guilds,
     );
-  }
+}
+
+/**
+ * Starts a thread in `parent`, from `message` or on its own, and tells the bot: the thread, and what
+ * Discord writes about it. What the test guild sent is for a thread the bot started; that a member's
+ * reads the same, with them as the author, is inferred.
+ */
+export function openThread(
+  mock: DiscordMock,
+  {
+    parent,
+    message,
+    invitable = true,
+    ...input
+  }: {
+    type: ChannelType;
+    parent: APIChannel;
+    message?: APIMessage;
+    name: string;
+    ownerId: string;
+    autoArchiveDuration?: number | undefined;
+    rateLimitPerUser?: number | undefined;
+    invitable?: boolean | undefined;
+  },
+): APIThreadChannel {
+  const isPrivate = input.type === ChannelType.PrivateThread;
+  const thread = mock.state.createThread({
+    ...input,
+    id: message?.id,
+    parentId: parent.id,
+    invitable: isPrivate ? invitable : undefined,
+  }) as APIThreadChannel;
+  const by = input.ownerId;
+  const about = {
+    type: MessageReferenceType.Default,
+    guild_id: thread.guild_id!,
+  };
+  if (message) markThreaded(mock, message, thread);
+  // The channel says a public thread started, in a message with the thread's id.
+  else if (!isPrivate)
+    markThreaded(
+      mock,
+      writeSystemMessage(mock, parent, {
+        by,
+        id: thread.id,
+        type: MessageType.ThreadCreated,
+        content: input.name,
+        about: { ...about, channel_id: thread.id },
+      }),
+      thread,
+    );
+  announceCreate(mock, thread);
+  // The thread then opens on a message that points at the one it started from.
+  if (message)
+    writeSystemMessage(mock, thread, {
+      by,
+      type: MessageType.ThreadStarterMessage,
+      about: { ...about, channel_id: parent.id, message_id: message.id },
+    });
+  return thread;
 }
 
 // gateway-events#thread-members-update: "If the current user does not have the GUILD_MEMBERS

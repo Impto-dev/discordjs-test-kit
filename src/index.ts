@@ -303,6 +303,21 @@ export interface Member<G extends string = string> extends Handle<"member", G> {
     post: UserMessage & { title: string; tags?: string[] | undefined },
   ): { thread: Thread<G>; message: Message<G> };
   /**
+   * Starts a thread named `name` in `where`, or from a message there. `private` starts one that only
+   * its members and moderators see. The bot hears `threadCreate`, as long as it can see the thread.
+   * @example
+   * ```ts
+   * const thread = alice.startThread(general, "Login help");
+   * alice.post(thread, { content: "It crashes on login" });
+   * await discord.waitForMessage(thread, "Did you set DISCORD_TOKEN?");
+   * ```
+   */
+  startThread(
+    where: TextChannel<G> | Message<G>,
+    name: string,
+    options?: { private?: boolean },
+  ): Thread<G>;
+  /**
    * Reacts to `message`, with an emoji or with one of the server's own: the emoji `addEmoji` returned,
    * or its name as typed in the app, `":pog:"`. The bot hears `messageReactionAdd` with
    * GuildMessageReactions.
@@ -1577,6 +1592,19 @@ class MemberActor {
       post,
     );
     return { thread: handle(thread.id, post.title), message };
+  }
+
+  startThread(
+    where: TextChannel | APIMessage,
+    name: string,
+    options: { private?: boolean } = {},
+  ): Thread {
+    const message = "channel_id" in where ? where : undefined;
+    const thread = this.actor().startThread(
+      this.mock.state.requireChannel(message?.channel_id ?? where.id),
+      { name, isPrivate: !!options.private, ...(message ? { message } : {}) },
+    );
+    return handle(thread.id, name);
   }
 
   editMessage(message: APIMessage, content: string): void {

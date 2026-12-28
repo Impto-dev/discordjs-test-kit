@@ -1,5 +1,5 @@
 import { QUIET, reachOf, withFiles } from "./message-scenarios.js";
-import { requester, value, type Observation } from "./scenarios.js";
+import { PNG, requester, value, type Observation } from "./scenarios.js";
 import type { Target } from "./targets.js";
 
 const CHANNEL = /^contract-admin-\d+$/;
@@ -149,6 +149,25 @@ export async function runAdminScenarios(
       out.webhookFile = await call("POST", byToken, withFiles({}, ["a.txt"]));
       out.webhookNothing = await send({});
       out.webhookRefusedName = await send({ ...ping, username: "clyde" });
+      // Its picture: kept, on what it writes, and gone after a broken one or null.
+      const pictured = async (avatar: unknown) => {
+        const answer = await call("PATCH", byToken, { avatar });
+        const kept = (answer.body as { avatar?: string | null } | null)?.avatar;
+        return { answer, kept: value(!!kept), hash: kept };
+      };
+      const withPicture = await pictured(PNG);
+      out.webhookAvatar = withPicture.answer;
+      out.webhookAvatarKept = withPicture.kept;
+      const wrote = (await send({ content: "x" })).body as {
+        author?: { avatar?: string | null };
+      } | null;
+      out.webhookAvatarOnMessage = value(
+        wrote?.author?.avatar === withPicture.hash,
+      );
+      const broken = await pictured("data:image/jpg;base64,cG5n");
+      out.webhookAvatarBroken = broken.answer;
+      out.webhookAvatarBrokenKept = broken.kept;
+      out.webhookAvatarRemoved = (await pictured(null)).kept;
       out.deleteWebhook = await call("DELETE", `/webhooks/${hook.id}`);
     }
     const second = await call("POST", `${channel}/webhooks`, { name: NAME });
@@ -228,6 +247,36 @@ export async function runAdminScenarios(
     }
     out.pruneCount = await call("GET", `${guild}/prune?days=30`);
   } finally {
+    // A thread's settings, with Manage Threads. The post goes with its forum.
+    const edit = (id: string, fields: object) =>
+      call("PATCH", `/channels/${id}`, fields);
+    const secret = (
+      await call("POST", `${channel}/threads`, { name: NAME, type: 12 })
+    ).body as { id: string };
+    out.threadSlowmode = await edit(secret.id, { rate_limit_per_user: 5 });
+    out.privateThreadInvitable = await edit(secret.id, { invitable: false });
+    const forum = (
+      await call("POST", `${guild}/channels`, {
+        name: `contract-admin-${Date.now()}`,
+        type: 15,
+      })
+    ).body as { id: string };
+    const post = (
+      await call("POST", `/channels/${forum.id}/threads`, {
+        name: NAME,
+        message: { content: "contract admin", flags: QUIET },
+      })
+    ).body as { id: string };
+    const flagsOf = ({ body }: Observation) =>
+      value(Number((body as { flags?: number }).flags ?? 0));
+    out.pinPost = await edit(post.id, { flags: 2 });
+    out.pinPostFlags = flagsOf(out.pinPost);
+    out.archivePinnedPost = await edit(post.id, { archived: true });
+    out.archivePinnedPostFlags = flagsOf(out.archivePinnedPost);
+    out.reopenPostPinned = await edit(post.id, { archived: false, flags: 2 });
+    out.reopenPostPinnedFlags = flagsOf(out.reopenPostPinned);
+    await call("DELETE", `/channels/${forum.id}`);
+
     out.deleteChannel = await call("DELETE", channel);
     await sweep();
   }

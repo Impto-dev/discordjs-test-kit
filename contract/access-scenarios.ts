@@ -177,6 +177,81 @@ export async function runAccessScenarios(
     );
     await deny(0n);
 
+    // A thread's other settings, by the bot that started it, which can't manage threads.
+    const edit = (id: string, fields: object) =>
+      call("PATCH", `/channels/${id}`, fields);
+    await deny(0n);
+    await edit(threadId, { archived: true });
+    out.ownThreadReopenWithFlags = await edit(threadId, {
+      archived: false,
+      flags: 0,
+    });
+    out.ownThreadSameSettings = await edit(threadId, {
+      flags: 0,
+      rate_limit_per_user: null,
+      locked: false,
+    });
+    out.ownThreadSlowmode = await edit(threadId, { rate_limit_per_user: 5 });
+    out.ownThreadSlowmodeTooLong = await edit(threadId, {
+      rate_limit_per_user: 21_601,
+    });
+    out.ownThreadLock = await edit(threadId, { locked: true });
+    const locked = async () =>
+      value(
+        Number(
+          (
+            (await call("GET", `/channels/${threadId}`)).body as {
+              thread_metadata: { locked: boolean };
+            }
+          ).thread_metadata.locked,
+        ),
+      );
+    out.ownThreadLocked = await locked();
+    // Not the name: Discord takes two new ones every ten minutes, and has had them above.
+    out.ownLockedDuration = await edit(threadId, {
+      auto_archive_duration: 1440,
+    });
+    out.ownLockedSend = await call("POST", inThread, text);
+    out.ownLockedEdit = await call("PATCH", threadSent, { content: "locked" });
+    out.ownLockedArchive = await edit(threadId, { archived: true });
+    out.ownLockedReopen = await edit(threadId, { archived: false });
+    out.ownThreadUnlock = await edit(threadId, { locked: false });
+    out.ownThreadUnlocked = await locked();
+    out.ownThreadReopenUnlock = await edit(threadId, {
+      archived: false,
+      locked: false,
+    });
+    // One locked and archived at once.
+    const closed = (
+      await call("POST", `/channels/${channelId}/threads`, {
+        name: "contract closed",
+        type: 11,
+      })
+    ).body as { id?: string } | null;
+    const inClosed = `/channels/${closed?.id}/messages`;
+    const posted = (await call("POST", inClosed, text)).body as {
+      id?: string;
+    } | null;
+    out.ownThreadClose = await edit(`${closed?.id}`, {
+      archived: true,
+      locked: true,
+    });
+    out.ownClosedSend = await call("POST", inClosed, text);
+    out.ownClosedEdit = await call("PATCH", `${inClosed}/${posted?.id}`, {
+      content: "closed",
+    });
+    out.ownClosedReopen = await edit(`${closed?.id}`, { archived: false });
+    out.publicThreadInvitable = await edit(threadId, { invitable: false });
+    out.textThreadPin = await edit(threadId, { flags: 2 });
+    const forum = idOf(await makeChannel({ type: 15 }));
+    const postId = idOf(
+      await call("POST", `/channels/${forum}/threads`, {
+        name: "contract",
+        message: text,
+      }),
+    );
+    out.ownPostPin = await edit(postId, { flags: 2 });
+
     // A private thread the bot left.
     const secret = idOf(
       await call("POST", `${channel}/threads`, { name: "secret", type: 12 }),

@@ -8,6 +8,7 @@ import {
   type APIUser,
 } from "discord-api-types/v10";
 import { copiesOf } from "./attachments.js";
+import { pictureFrom } from "./images.js";
 import { messageEdit, newMessage } from "./message-body.js";
 import type { DiscordMock } from "./mock.js";
 import { computePermissions, Permission } from "./payloads.js";
@@ -56,7 +57,7 @@ export function registerWebhookRoutes(
       channel_id: webhook.channelId,
       ...(withUser ? { user: state.requireUser(webhook.creatorId) } : {}),
       name: webhook.name,
-      avatar: null,
+      avatar: webhook.avatar ?? null,
       // Discord answers an incoming webhook's url with its token (contract run 48617148198).
       ...(webhook.token
         ? {
@@ -106,7 +107,6 @@ export function registerWebhookRoutes(
       const denied = canManage(channel);
       if (denied) return denied;
       const body = (req.body ?? {}) as Record<string, unknown>;
-      if (body.avatar != null) return rest.gap("a webhook with an avatar");
       if (nameError(body.name)) return invalidName();
       const webhook: WebhookRecord = {
         id: snowflake(),
@@ -114,6 +114,7 @@ export function registerWebhookRoutes(
         channelId: channel.id,
         creatorId: bot,
         name: body.name as string,
+        avatar: pictureFrom(body.avatar).hash,
         token: randomBytes(34).toString("base64url"),
       };
       state.webhooks.set(webhook.id, webhook);
@@ -178,13 +179,15 @@ export function registerWebhookRoutes(
 
   // Modify Webhook: `name`, and `channel_id` without a token ("this call ... does not accept a
   // channel_id parameter" with one; docs.discord.food/resources/webhook#modify-webhook-with-token).
-  // `avatar` is a Gap. Moving needs MANAGE_WEBHOOKS in the new channel too, and a channel in the
+  // `avatar` is image data or null. Moving needs MANAGE_WEBHOOKS in the new channel too, and a channel in the
   // same guild; both are inferred, not checked. WEBHOOKS_UPDATE goes out for each channel.
   const modify = (req: RestRequest) => {
     const { refused, webhook } = named(req);
     if (refused) return refused;
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const fields = req.params.token ? ["name"] : ["name", "channel_id"];
+    const fields = req.params.token
+      ? ["name", "avatar"]
+      : ["name", "avatar", "channel_id"];
     const other = Object.keys(body).find((key) => !fields.includes(key));
     if (other) return rest.gap(`PATCH webhook ${other}`);
     if ("name" in body && nameError(body.name)) return invalidName();
@@ -201,6 +204,8 @@ export function registerWebhookRoutes(
       if (denied) return denied;
     }
     if ("name" in body) webhook.name = body.name as string;
+    const picture = pictureFrom(body.avatar);
+    if (picture.hash !== undefined) webhook.avatar = picture.hash;
     if (target && target.id !== webhook.channelId) {
       announce(webhook);
       webhook.channelId = target.id;
@@ -257,7 +262,9 @@ export function registerWebhookRoutes(
     global_name: null,
     // Discord copies the picture and names it by a hash. The test guild's first answer with a new
     // one still had null, and every message after it the hash.
-    avatar: avatar ? createHash("md5").update(avatar).digest("hex") : null,
+    avatar: avatar
+      ? createHash("md5").update(avatar).digest("hex")
+      : (webhook.avatar ?? null),
     bot: true,
   });
 
