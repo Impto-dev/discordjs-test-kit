@@ -117,3 +117,23 @@ it("has no rules to accept for a member who already did, nor for another bot", a
   const [bot] = await joined;
   expect([bot.user.username, bot.pending]).toEqual(["Carl-bot", false]);
 });
+
+it("lets a bot see how old a new member's account is", async () => {
+  const discord = await createDiscord();
+  const server = discord.guild("g");
+  const client = new Client({
+    intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers],
+    ...discord.clientOptions,
+  });
+  const ages: number[] = [];
+  client.on(Events.GuildMemberAdd, ({ user }) =>
+    ages.push(Math.round((Date.now() - user.createdTimestamp) / 86_400_000)),
+  );
+  await discord.start(client);
+
+  discord.member(server, "Alice");
+  discord.member(server, "Bob", { accountAgeDays: 400 });
+  await discord.waitForIdle();
+
+  expect(ages).toEqual([0, 400]);
+});

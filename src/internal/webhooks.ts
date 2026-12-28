@@ -115,7 +115,8 @@ export function registerWebhookRoutes(
         creatorId: bot,
         name: body.name as string,
         avatar: pictureFrom(body.avatar).hash,
-        token: randomBytes(34).toString("base64url"),
+        // 68 characters, the length discord.js wants in a webhook url (its Util.js, parseWebhookURL).
+        token: randomBytes(51).toString("base64url"),
       };
       state.webhooks.set(webhook.id, webhook);
       announce(webhook);

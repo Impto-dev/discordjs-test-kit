@@ -470,8 +470,13 @@ export class DiscordMock {
 
   // ---- world building -------------------------------------------------------
 
-  createUser(username: string, opts: { bot?: boolean } = {}) {
-    return this.state.createUser({ username, bot: opts.bot });
+  /** An account made `ageDays` ago. A bot reads its age off the id (reference#snowflakes). */
+  createUser(username: string, opts: { bot?: boolean; ageDays?: number } = {}) {
+    return this.state.createUser({
+      username,
+      bot: opts.bot,
+      id: snowflake(Date.now() - (opts.ageDays ?? 0) * 86_400_000),
+    });
   }
 
   // World changes after the bot connected are announced like Discord announces them, so

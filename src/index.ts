@@ -584,6 +584,7 @@ interface Joining<G extends string> {
   roles?: Role<NoInfer<G>>[] | undefined;
   invite?: string | undefined;
   inactiveDays?: number | undefined;
+  accountAgeDays?: number | undefined;
   acceptedRules?: boolean | undefined;
   bot?: boolean | undefined;
   addedBy?: Member<NoInfer<G>> | undefined;
@@ -761,13 +762,15 @@ class Discord {
    * them roles made with `discord.role`, for a bot that checks roles by name. `invite` is the
    * code they join through, from `member.createInvite`: its uses go up, as invite trackers expect.
    * `inactiveDays` is how long since Discord last saw them, for prune; everyone else was seen now.
-   * `acceptedRules: false` is for a server that makes new members accept its rules first: the bot
+   * `accountAgeDays` is how old their Discord account is, for a bot that turns new ones away; without
+   * it, the account was made just now. `acceptedRules: false` is for a server that makes new members accept its rules first: the bot
    * sees them join with `pending` true, and they can't do anything there until `acceptRules()`.
    * `bot: true` makes another bot.
    * @example const alice = discord.member(server, "Alice");
    * @example const mod = discord.member(server, "Mod", { permissions: Permission.ModerateMembers });
    * @example const carol = discord.member(server, "Carol", { invite: alice.createInvite(general) });
    * @example const dave = discord.member(server, "Dave", { roles: [discord.role(server, "moderator")] });
+   * @example const erin = discord.member(server, "Erin", { accountAgeDays: 400 });
    */
   member<G extends string>(
     guild: Guild<G>,
@@ -779,7 +782,10 @@ class Discord {
     name: string,
     options: Joining<G> = {},
   ): Member<G> {
-    const user = this.mock.createUser(name, { bot: options.bot });
+    const user = this.mock.createUser(name, {
+      bot: options.bot,
+      ageDays: options.accountAgeDays,
+    });
     const record = this.g(guild);
     const joining = {
       nick: options.nickname,

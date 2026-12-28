@@ -96,6 +96,14 @@ it("sends through a WebhookClient built from the webhook's id and token", async 
   mock.assertNoUnhandledRequests();
 });
 
+it("gives a webhook a url discord.js can read", async () => {
+  const { channel } = await start(Permission.ManageWebhooks);
+  const { id } = await channel.createWebhook({ name: "Logs" });
+
+  const { url } = (await client.rest.get(Routes.webhook(id))) as APIWebhook;
+  expect(new WebhookClient({ url: url! }).id).toBe(id);
+});
+
 it("renames a webhook through a WebhookClient, with its token", async () => {
   // Arrange
   const { channel } = await start(Permission.ManageWebhooks);
