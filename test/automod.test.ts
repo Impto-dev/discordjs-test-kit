@@ -6,6 +6,7 @@ import {
   Client,
   Events,
   GatewayIntentBits,
+  type TextChannel,
   MessageType,
   Routes,
   type APIAutoModerationRule,
@@ -41,6 +42,38 @@ function world() {
   mock.addMember(guild, alice);
   return { guild, general, modLog, alice };
 }
+
+it("opens no thread for a post it blocks", async () => {
+  const { guild, general, alice } = world();
+  const forum = mock.createForum(guild, "help");
+  mock.grantBot(Permission.ManageGuild | Permission.CreatePublicThreads);
+  await login([GatewayIntentBits.Guilds]);
+  const cached = client.guilds.cache.get(guild.id)!;
+  await cached.autoModerationRules.create({
+    enabled: true,
+    name: "No spam",
+    eventType: AutoModerationRuleEventType.MessageSend,
+    triggerType: AutoModerationRuleTriggerType.Keyword,
+    triggerMetadata: { keywordFilter: ["spam"] },
+    actions: [{ type: AutoModerationActionType.BlockMessage }],
+  });
+  const channel = client.channels.cache.get(general.id) as TextChannel;
+  const thread = await channel.threads.create({ name: "old" });
+  await thread.setArchived(true);
+  const heard: string[] = [];
+  client.on(Events.ThreadCreate, ({ name }) => heard.push(name));
+
+  const old = mock.state.requireChannel(thread.id);
+  expect(() => mock.as(alice).sendMessage(old, "spam")).toThrow("blocked");
+  expect(() =>
+    mock.as(alice).forumPost(forum, { title: "Hi", content: "spam" }),
+  ).toThrow("blocked");
+  mock.as(alice).forumPost(forum, { title: "Help", content: "please" });
+
+  await expect.poll(() => heard).toEqual(["Help"]);
+  expect(thread.archived).toBe(true);
+  expect((await cached.channels.fetchActiveThreads()).threads.size).toBe(1);
+});
 
 it("blocks a member's link with the bot's rule, times them out, alerts the log channel and tells the bot", async () => {
   const { guild, general, modLog, alice } = world();

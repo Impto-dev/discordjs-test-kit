@@ -350,6 +350,24 @@ it("tells the bot once of each channel a category's permissions open", async () 
   );
 });
 
+it("tells the bot nothing of a forum post its author lacked a permission for", async () => {
+  const { discord, server, alice, client, start } = await world();
+  const forum = discord.forum(server, "help");
+  discord.deny(forum, alice, Permission.AttachFiles);
+  await start();
+  const heard: string[] = [];
+  client.on(Events.ThreadCreate, ({ name }) => heard.push(name));
+
+  expect(() =>
+    alice.postInForum(forum, {
+      title: "Crash",
+      files: [{ name: "log.txt", data: Buffer.from("boom") }],
+    }),
+  ).toThrow("AttachFiles");
+  await discord.waitForIdle();
+  expect(heard).toEqual([]);
+});
+
 it("lets a bot reopen a member's thread, sending settings back as they were, and change nothing else", async () => {
   const { discord, general, alice, client, start } = await world();
   await start();

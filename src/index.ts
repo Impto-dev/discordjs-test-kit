@@ -1005,7 +1005,8 @@ class Discord {
    * Takes `permission` from `who` (a member, a role, `"bot"` or `"everyone"`) in `channel`: a channel
    * overwrite denying it, announced as CHANNEL_UPDATE, which keeps what the target's overwrite
    * already allowed or denied. Discord then answers the bot there as it would: 50001 Missing Access
-   * without View Channel, else 50013.
+   * without View Channel, without Connect in a voice channel and without Send Messages in Threads in a
+   * thread, else 50013. Without Embed Links, a message with text is sent and loses its embeds.
    * @example discord.deny(isoChannel, "bot", Permission.SendMessages);
    * @example discord.deny(staffChannel, "everyone", Permission.ViewChannel);
    */

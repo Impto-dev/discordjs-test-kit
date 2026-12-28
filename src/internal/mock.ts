@@ -1186,7 +1186,7 @@ export class DiscordMock {
    * topics/threads: a new message "will automatically unarchive the thread, unless the thread has been
    * locked by a moderator"; in a locked one, only those with Manage Threads write.
    */
-  private userOpensThread(user: APIUser, channel: APIChannel) {
+  private requireUnlocked(user: APIUser, channel: APIChannel) {
     if (
       "thread_metadata" in channel &&
       channel.thread_metadata?.locked &&
@@ -1195,8 +1195,6 @@ export class DiscordMock {
       throw new Error(
         `discordjs-test-kit: ${user.username} can't post: the thread "${(channel as { name?: string }).name}" is locked`,
       );
-    if ("thread_metadata" in channel && channel.thread_metadata?.archived)
-      unarchive(this, channel);
   }
 
   /**
@@ -1234,20 +1232,18 @@ export class DiscordMock {
     user: APIUser,
     channel: APIChannel,
     input: BotMessage,
-    id?: string,
+    /** Tells the bot of the forum post this message starts. */
+    started?: () => void,
   ): APIMessage {
     // topics/permissions: SEND_MESSAGES, ATTACH_FILES, EMBED_LINKS, and READ_MESSAGE_HISTORY to reply
     // (resources/message#create-message). What sees a post's own thread is the forum's Send Messages.
     this.requireMembership(
       user,
       channel,
-      (id === undefined ? Permission.SendMessages : 0n) |
-        (input.files?.length ? Permission.AttachFiles : 0n) |
-        (input.embeds?.length ? Permission.EmbedLinks : 0n) |
-        (input.replyTo ? Permission.ReadMessageHistory : 0n),
+      (started ? 0n : Permission.SendMessages) | partsNeed(input),
       "post",
     );
-    this.userOpensThread(user, channel);
+    this.requireUnlocked(user, channel);
     // Types stop these. In JavaScript, a field left out in silence would fail the test for another reason.
     const takes = [
       "content",
@@ -1264,7 +1260,11 @@ export class DiscordMock {
       );
     const content = (input.content ?? "").trim();
     let message: APIMessage | undefined;
+    // Only once AutoMod lets it through does the thread open.
     const post = () => {
+      if ("thread_metadata" in channel && channel.thread_metadata?.archived)
+        unarchive(this, channel);
+      started?.();
       message = this.state.createMessage({
         channelId: channel.id,
         authorId: user.id,
@@ -1272,7 +1272,7 @@ export class DiscordMock {
         files: input.files?.map((file) => messageFile(file)),
         embeds: JSON.parse(JSON.stringify(input.embeds ?? [])) as APIEmbed[],
         replyTo: input.replyTo?.id,
-        id,
+        id: started && channel.id,
         pings: pingsOf(this.state, {
           channel,
           authorId: user.id,
@@ -1422,8 +1422,14 @@ export class DiscordMock {
   ) {
     if (forum.type !== ChannelType.GuildForum)
       throw new Error(`discordjs-test-kit: ${forum.id} isn't a forum`);
-    // Start Thread in Forum or Media Channel: SEND_MESSAGES.
-    this.requireMembership(user, forum, Permission.SendMessages, "post");
+    // Start Thread in Forum or Media Channel: SEND_MESSAGES. Its message's own permissions are checked
+    // here too, before the bot hears of the thread.
+    this.requireMembership(
+      user,
+      forum,
+      Permission.SendMessages | partsNeed(post),
+      "post",
+    );
     const available = forum.available_tags ?? [];
     const appliedTags = tags.map((name) => {
       const tag = available.find((t) => t.name === name);
@@ -1440,13 +1446,20 @@ export class DiscordMock {
       appliedTags,
     });
     // docs.discord.food/gateway/gateway-events#thread-create: newly_created on creation.
-    this.gateway.dispatch(
-      GatewayDispatchEvents.ThreadCreate,
-      { ...thread, newly_created: true },
-      GatewayIntentBits.Guilds,
-    );
-    const message = this.userSendsMessage(user, thread, post, thread.id);
-    return { thread, message };
+    const announce = () =>
+      this.gateway.dispatch(
+        GatewayDispatchEvents.ThreadCreate,
+        { ...thread, newly_created: true },
+        GatewayIntentBits.Guilds,
+      );
+    try {
+      const message = this.userSendsMessage(user, thread, post, announce);
+      return { thread, message };
+    } catch (error) {
+      // AutoMod blocked it: no post (inferred, not checked).
+      this.state.deleteChannel(thread.id);
+      throw error;
+    }
   }
 
   /**
@@ -3608,6 +3621,16 @@ const reactionNeeds = (message: APIMessage, emoji?: APIPartialEmoji) =>
   message.reactions?.some((r) => emojiKey(r.emoji) === emojiKey(emoji))
     ? 0n
     : Permission.AddReactions);
+
+/** The permissions a member's post takes for what it carries. */
+const partsNeed = ({
+  files,
+  embeds,
+  replyTo,
+}: Pick<BotMessage, "files" | "embeds" | "replyTo">) =>
+  (files?.length ? Permission.AttachFiles : 0n) |
+  (embeds?.length ? Permission.EmbedLinks : 0n) |
+  (replyTo ? Permission.ReadMessageHistory : 0n);
 
 const overwritesOf = (channel: APIChannel): APIOverwrite[] =>
   "permission_overwrites" in channel
