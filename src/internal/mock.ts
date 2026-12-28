@@ -57,6 +57,7 @@ import {
 } from "./command-permissions.js";
 import { emojiKey, reactionEmoji } from "./emojis.js";
 import { registerExpressionRoutes } from "./expressions.js";
+import { FORUM_FIELDS, forumFields } from "./forums.js";
 import { Gateway } from "./gateway.js";
 import { registerGuildSettingsRoutes } from "./guild-settings.js";
 import { registerGuildRoutes } from "./guilds.js";
@@ -492,8 +493,11 @@ export class DiscordMock {
   // the bot's cache follows: GUILD_CREATE, CHANNEL_CREATE, GUILD_MEMBER_ADD (the last needs
   // GUILD_MEMBERS, docs.discord.food/gateway/gateway-events#guild-member-add).
 
-  createGuild(name: string, opts: { ownerId?: string } = {}) {
-    const guild = this.state.createGuild({ name, ownerId: opts.ownerId });
+  createGuild(
+    name: string,
+    opts: { ownerId?: string; community?: boolean } = {},
+  ) {
+    const guild = this.state.createGuild({ name, ...opts });
     // A guild built after grantBot added the bot through the same invite link, so the bot gets the
     // same role there (topics/oauth2#bot-authorization-flow: the permissions are granted on join).
     if (this.invitePermissions !== undefined)
@@ -2538,8 +2542,8 @@ export class DiscordMock {
     // docs.discord.food/resources/channel#create-guild-channel: MANAGE_CHANNELS; "only permissions
     // you have in the guild can be allowed/denied" in permission_overwrites, and MANAGE_ROLES there
     // "is only possible for guild administrators". Fires CHANNEL_CREATE. Text, voice, category,
-    // stage and forum channels (Discord answers 50024 to a stage outside a Community server, which the
-    // World can't make: the bot may create one anywhere); another type, or a param not listed here, is a Gap.
+    // stage and forum channels; another type, or a param not listed here, is a Gap. A stage outside a
+    // Community server is 50024 (test guild, 2026-12-27).
     rest.route(
       "POST",
       "/guilds/:guildId/channels",
@@ -2567,6 +2571,7 @@ export class DiscordMock {
           "position",
           "parent_id",
           "permission_overwrites",
+          ...(type === ChannelType.GuildForum ? FORUM_FIELDS : []),
         ];
         const other = Object.keys(body).find(
           (key) => !known.includes(key) && body[key] != null,
@@ -2580,6 +2585,17 @@ export class DiscordMock {
         body.name = body.name.trim();
         const invalid = channelEditError({ ...body, type });
         if (invalid) return invalid;
+        if (type === ChannelType.GuildStageVoice && !guild.community)
+          return respond.error(
+            400,
+            50024,
+            "Cannot execute action on this channel type",
+          );
+        const settings =
+          type === ChannelType.GuildForum
+            ? forumFields(state, guild.id, body)
+            : { fields: {} };
+        if ("refused" in settings) return settings.refused;
         const parent =
           typeof body.parent_id === "string"
             ? state.channels.get(body.parent_id)
@@ -2621,6 +2637,7 @@ export class DiscordMock {
                   });
         Object.assign(channel, {
           ...channelFields(body, type),
+          ...settings.fields,
           ...(parent ? { parent_id: parent.id } : {}),
           // Without any, or with an empty list, it starts with its category's (test guild, 2026-12-27).
           permission_overwrites: overwrites.length
@@ -2718,6 +2735,7 @@ export class DiscordMock {
           "parent_id",
           "permission_overwrites",
           "lock_permissions",
+          ...(channel.type === ChannelType.GuildForum ? FORUM_FIELDS : []),
         ];
         const other = Object.keys(body).find((key) => !known.includes(key));
         if (other) return rest.gap(`PATCH channel ${other}`);
@@ -2735,6 +2753,11 @@ export class DiscordMock {
         const invalid = channelEditError({ ...body, type: channel.type });
         if (invalid) return invalid;
         const guild = state.requireGuild(channel.guild_id!);
+        const settings =
+          channel.type === ChannelType.GuildForum
+            ? forumFields(state, guild.id, body, channel)
+            : { fields: {} };
+        if ("refused" in settings) return settings.refused;
         const parentId =
           "parent_id" in body ? body.parent_id : channel.parent_id;
         const parent =
@@ -2768,6 +2791,7 @@ export class DiscordMock {
             : undefined;
         Object.assign(channel, {
           ...channelFields(body, channel.type),
+          ...settings.fields,
           ...("parent_id" in body ? { parent_id: parent?.id ?? null } : {}),
         });
         // No doc lists lock_permissions on Modify Channel (discord.js's setParent sends it). The

@@ -6,7 +6,12 @@ import {
   type APIChannel,
 } from "discord-api-types/v10";
 import type { DiscordMock } from "./mock.js";
-import { computePermissions, guildPayload, Permission } from "./payloads.js";
+import {
+  computePermissions,
+  featuresOf,
+  guildPayload,
+  Permission,
+} from "./payloads.js";
 import { respond, type RestHandler } from "./rest.js";
 import type { GuildRecord } from "./state.js";
 
@@ -58,7 +63,7 @@ export function registerGuildRoutes(
           banner: null,
           owner: guild.ownerId === bot,
           permissions: String(computePermissions(state, guild, bot)),
-          features: [],
+          features: featuresOf(guild),
           ...counts(guild, req.query.get("with_counts")),
         })),
       );

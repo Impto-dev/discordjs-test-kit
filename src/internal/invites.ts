@@ -5,7 +5,7 @@ import {
   type APIUser,
 } from "discord-api-types/v10";
 import type { DiscordMock } from "./mock.js";
-import { computePermissions, Permission } from "./payloads.js";
+import { computePermissions, featuresOf, Permission } from "./payloads.js";
 import { respond, type RestHandler } from "./rest.js";
 import type { DiscordState, InviteRecord } from "./state.js";
 
@@ -50,7 +50,7 @@ export function invitePayload(
       banner: null,
       description: null,
       icon: null,
-      features: [],
+      features: featuresOf(guild),
       verification_level: 0,
       vanity_url_code: null,
       nsfw_level: 0,

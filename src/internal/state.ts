@@ -141,6 +141,8 @@ export interface GuildRecord {
   id: string;
   name: string;
   ownerId: string;
+  /** A Community server, the only kind with stage channels. */
+  community: boolean;
   roles: Map<string, APIRole>;
   members: Map<string, APIGuildMember>;
   bans: Map<string, APIBan>;
@@ -256,7 +258,11 @@ export class DiscordState extends EventEmitter<{
     return user;
   }
 
-  createGuild(input: { name: string; ownerId?: string }): GuildRecord {
+  createGuild(input: {
+    name: string;
+    ownerId?: string;
+    community?: boolean;
+  }): GuildRecord {
     const id = snowflake();
     // Every role is copied from @everyone. Discord sends `description` on roles (the contract run
     // saw it); discord-api-types doesn't list it yet.
@@ -290,6 +296,7 @@ export class DiscordState extends EventEmitter<{
     const guild: GuildRecord = {
       id,
       name: input.name,
+      community: input.community ?? false,
       // Never the bot by default: owners bypass every permission check, which would hide permission bugs.
       ownerId:
         input.ownerId ??
@@ -434,6 +441,7 @@ export class DiscordState extends EventEmitter<{
     input: { name: string; stage?: boolean },
   ): APIChannel {
     const guild = this.requireGuild(guildId);
+    if (input.stage) guild.community = true;
     const channel = {
       id: snowflake(),
       type: input.stage ? ChannelType.GuildStageVoice : ChannelType.GuildVoice,
@@ -527,7 +535,12 @@ export class DiscordState extends EventEmitter<{
       owner_id: input.ownerId,
       name: input.name,
       last_message_id: null,
-      rate_limit_per_user: input.rateLimitPerUser ?? 0,
+      // "this field is copied to the thread at creation time" (resources/channel, default_thread_rate_limit_per_user).
+      rate_limit_per_user:
+        input.rateLimitPerUser ??
+        (parent as { default_thread_rate_limit_per_user?: number })
+          .default_thread_rate_limit_per_user ??
+        0,
       message_count: 0,
       member_count: 0,
       total_message_sent: 0,

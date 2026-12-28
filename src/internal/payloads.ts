@@ -1,5 +1,6 @@
 import {
   GatewayIntentBits,
+  GuildFeature,
   OverwriteType,
   PermissionFlagsBits,
   type APIChannel,
@@ -69,6 +70,10 @@ export function computePermissions(
   return base & kept;
 }
 
+/** resources/guild#guild-object-guild-features: the ones the World has. */
+export const featuresOf = (guild: GuildRecord): GuildFeature[] =>
+  guild.community ? [GuildFeature.Community] : [];
+
 /** The guild object (resources/guild#guild-object): what REST answers and GUILD_UPDATE carries. */
 export function guildPayload(guild: GuildRecord) {
   return {
@@ -90,7 +95,7 @@ export function guildPayload(guild: GuildRecord) {
     stickers: [...guild.stickers.values()].map(
       ({ user: _, ...sticker }) => sticker,
     ),
-    features: [],
+    features: featuresOf(guild),
     mfa_level: 0,
     application_id: null,
     system_channel_id: null,

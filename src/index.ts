@@ -662,9 +662,17 @@ class Discord {
     return this.mock.clientOptions;
   }
 
-  /** @example const server = discord.guild("SIN"); */
-  guild<const G extends string>(name: G): Guild<G> {
-    return handle(this.mock.createGuild(name).id, name);
+  /**
+   * A server. `community: true` makes it a Community server, the only kind where a bot can create a
+   * stage channel. One with a stage from `discord.stageChannel` is a Community server already.
+   * @example const server = discord.guild("SIN");
+   * @example const server = discord.guild("SIN", { community: true });
+   */
+  guild<const G extends string>(
+    name: G,
+    options: { community?: boolean } = {},
+  ): Guild<G> {
+    return handle(this.mock.createGuild(name, options).id, name);
   }
 
   /**
@@ -1202,6 +1210,27 @@ class Discord {
         names.length
           ? `Voice channels there: ${names.join(", ")}`
           : "It has no voice channels",
+    });
+  }
+
+  /**
+   * Waits for a forum in `guild` whose name contains `name` (or matches it when it's a RegExp), such
+   * as one the bot creates, so members can post in it. Resolves with the newest match; rejects after 2
+   * seconds, naming the server's forums.
+   * @example const help = await discord.waitForForum(server, "help"); alice.postInForum(help, { title: "Broken", content: "?" });
+   */
+  async waitForForum<G extends string>(
+    guild: Guild<G>,
+    name: string | RegExp,
+  ): Promise<Forum<G>> {
+    const record = this.g(guild);
+    return this.waitForNamed(name, `forum in ${record.name}`, {
+      all: () =>
+        record.channelIds
+          .map((id) => this.mock.state.requireChannel(id))
+          .filter((c) => c.type === ChannelType.GuildForum),
+      list: (names) =>
+        names.length ? `Forums there: ${names.join(", ")}` : "It has no forums",
     });
   }
 
