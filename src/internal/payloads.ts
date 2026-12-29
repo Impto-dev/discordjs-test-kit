@@ -138,8 +138,10 @@ export function guildCreatePayload(
           guild.members.get(state.bot.id)!,
           ...voiceStates.map((v) => guild.members.get(v.user_id)!),
         ];
+  // REST answers a null `max_presences`, GUILD_CREATE has none (contract run).
+  const { max_presences: _max, ...sent } = guildPayload(guild);
   return {
-    ...guildPayload(guild),
+    ...sent,
     // GUILD_CREATE's roles have no `description`, though REST's do (seen in the contract run).
     roles: [...guild.roles.values()].map((role) => {
       const { description: _, ...rest } = role as typeof role & {
