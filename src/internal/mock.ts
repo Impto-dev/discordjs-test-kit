@@ -16,6 +16,7 @@ import {
   InteractionType,
   MessageFlags,
   type APIApplicationCommand,
+  type APIAuditLogChange,
   type APIAttachment,
   type APIApplicationCommandOption,
   type RESTPostAPIApplicationCommandsJSONBody,
@@ -64,7 +65,7 @@ import {
 import { emojiKey, reactionEmoji } from "./emojis.js";
 import { registerExpressionRoutes } from "./expressions.js";
 import { FORUM_FIELDS, forumFields } from "./forums.js";
-import { Gateway } from "./gateway.js";
+import { applicationFlags, Gateway } from "./gateway.js";
 import { registerGuildSettingsRoutes } from "./guild-settings.js";
 import { registerGuildRoutes } from "./guilds.js";
 import { pictureFrom } from "./images.js";
@@ -109,7 +110,12 @@ import { requireAcceptedRules } from "./screening.js";
 import { snowflake } from "./snowflake.js";
 import { registerSoundboardRoutes } from "./soundboard.js";
 import { endStage, registerStageRoutes, startStage } from "./stages.js";
-import { DiscordState, type GuildRecord, type Joining } from "./state.js";
+import {
+  DiscordState,
+  type GuildRecord,
+  type GuildSettings,
+  type Joining,
+} from "./state.js";
 import { registerTemplateRoutes } from "./templates.js";
 import {
   addMentionedToPrivateThread,
@@ -520,7 +526,7 @@ export class DiscordMock {
     // A guild built after grantBot added the bot through the same invite link, so the bot gets the
     // same role there (topics/oauth2#bot-authorization-flow: the permissions are granted on join).
     if (this.invitePermissions !== undefined)
-      this.createRole(guild, "bot", this.invitePermissions, [this.state.bot]);
+      this.addBotRole(guild, this.invitePermissions);
     this.gateway.announceGuild(guild);
     return guild;
   }
@@ -711,19 +717,38 @@ export class DiscordMock {
     }
   }
 
-  /**
-   * `executorId` renames `guild`; a bot in it hears GUILD_UPDATE with the guild
-   * (gateway-events#guild-update), and the audit log gets a GUILD_UPDATE entry (audit-log events: "Server
-   * settings were updated") with the name change.
-   */
   renameGuild(guild: GuildRecord, name: string, executorId: string) {
-    const before = guild.name;
+    this.editGuild(guild, { name }, { id: executorId });
+  }
+
+  /**
+   * Changes `guild`, by `by`: a bot in it hears GUILD_UPDATE with the guild
+   * (gateway-events#guild-update), and the audit log gets a GUILD_UPDATE entry (audit-log events: "Server
+   * settings were updated") with each field that changed. Nothing happens when none did (inferred).
+   */
+  editGuild(
+    guild: GuildRecord,
+    { name = guild.name, ...settings }: { name?: string } & GuildSettings,
+    by: { id: string; reason?: string | undefined },
+  ) {
+    const before = { name: guild.name, ...guild.settings };
+    const after = { ...before, name, ...settings };
+    const changes = (Object.keys(after) as (keyof typeof after)[])
+      .filter((key) => after[key] !== before[key])
+      .map((key) => ({
+        key,
+        old_value: before[key],
+        new_value: after[key],
+      })) as unknown as APIAuditLogChange[];
+    if (!changes.length) return;
     guild.name = name;
+    Object.assign(guild.settings, settings);
     recordAudit(this, guild, {
       action_type: AuditLogEvent.GuildUpdate,
-      user_id: executorId,
+      user_id: by.id,
       target_id: guild.id,
-      changes: [{ key: "name", old_value: before, new_value: name }],
+      changes,
+      reason: by.reason,
     });
     if (this.state.botIn(guild.id))
       this.gateway.dispatch(
@@ -817,8 +842,13 @@ export class DiscordMock {
     name: string,
     permissions: bigint,
     members: APIUser[] = [],
+    botId?: string,
   ) {
-    const role = this.state.createRole(guild.id, { name, permissions });
+    const role = this.state.createRole(guild.id, {
+      name,
+      permissions,
+      ...(botId && { botId }),
+    });
     // gateway-events#guild-role-create and #guild-member-update: a bot already connected hears
     // the role (GUILDS) and each member who got it (GUILD_MEMBERS). Without them discord.js keeps
     // the member's old roles, so GuildMember.permissions misses the new ones.
@@ -844,7 +874,12 @@ export class DiscordMock {
   grantBot(permissions: bigint) {
     this.invitePermissions = (this.invitePermissions ?? 0n) | permissions;
     for (const guild of this.state.guilds.values())
-      this.createRole(guild, "bot", permissions, [this.state.bot]);
+      this.addBotRole(guild, permissions);
+  }
+
+  private addBotRole(guild: GuildRecord, permissions: bigint) {
+    const { bot } = this.state;
+    this.createRole(guild, "bot", permissions, [bot], bot.id);
   }
 
   /** Deny (or allow) permissions for a role/member in a channel, as a channel overwrite. */
@@ -2303,8 +2338,18 @@ export class DiscordMock {
       name: state.bot.username,
       icon: state.applicationIcon,
       description: state.applicationDescription,
+      type: null,
+      bot: state.bot,
       bot_public: true,
       bot_require_code_grant: false,
+      redirect_uris: [],
+      interactions_endpoint_url: null,
+      role_connections_verification_url: null,
+      approximate_guild_count: [...state.guilds.keys()].filter((id) =>
+        state.botIn(id),
+      ).length,
+      approximate_user_install_count: 0,
+      approximate_user_authorization_count: 0,
       owner: {
         id: this.developerId,
         username: state.users.get(this.developerId)?.username ?? "developer",
@@ -2312,7 +2357,7 @@ export class DiscordMock {
         avatar: null,
       },
       team: null,
-      flags: 0,
+      flags: applicationFlags(this.privilegedIntents),
       verify_key: "0".repeat(64),
     });
     rest.route(

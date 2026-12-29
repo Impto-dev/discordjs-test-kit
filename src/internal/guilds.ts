@@ -5,6 +5,8 @@ import {
   GatewayIntentBits,
   type APIChannel,
 } from "discord-api-types/v10";
+import { reasonOf } from "./audit.js";
+import { guildEdit } from "./guild-edits.js";
 import type { DiscordMock } from "./mock.js";
 import {
   computePermissions,
@@ -85,26 +87,24 @@ export function registerGuildRoutes(
     }),
   );
 
-  // Modify Guild: MANAGE_GUILD, returns the guild, fires GUILD_UPDATE. Only `name` (2 to 100
-  // characters, trimmed) is modelled; another field is a Gap.
+  // Modify Guild: MANAGE_GUILD, returns the guild, fires GUILD_UPDATE.
   rest.route(
     "PATCH",
     "/guilds/:guildId",
     authed((req) => {
       const guild = state.guilds.get(req.params.guildId!);
       if (!guild) return unknownGuild();
-      const body = (req.body ?? {}) as Record<string, unknown>;
-      const other = Object.keys(body).find((key) => key !== "name");
-      if (other) return rest.gap(`PATCH guild ${other}`);
-      if (!(computePermissions(state, guild, bot) & Permission.ManageGuild))
+      const permissions = computePermissions(state, guild, bot);
+      if (!(permissions & Permission.ManageGuild))
         return respond.missingPermissions();
-      if ("name" in body) {
-        const name = typeof body.name === "string" ? body.name.trim() : "";
-        // Which errors entry Discord gives is unchecked; the code is Invalid Form Body.
-        if (name.length < 2 || name.length > 100)
-          return respond.invalidFormBody();
-        mock.renameGuild(guild, name, bot);
-      }
+      const { answer, changes } = guildEdit(
+        mock,
+        guild,
+        (req.body ?? {}) as Record<string, unknown>,
+        (permissions & Permission.Administrator) !== 0n,
+      );
+      if (answer) return answer;
+      mock.editGuild(guild, changes, { id: bot, reason: reasonOf(req) });
       return respond.json(guildPayload(guild));
     }),
   );

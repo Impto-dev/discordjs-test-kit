@@ -64,3 +64,25 @@ it("shows a member who was online before the bot connected", async () => {
   const guild = client.guilds.cache.get(server.id)!;
   expect(guild.presences.cache.get(alice.id)?.status).toBe("dnd");
 });
+
+it("sends the presences of the members a bot asks for, when it asks for them", async () => {
+  // Arrange
+  const { discord, server, alice, client } = await world([
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMembers,
+    GatewayIntentBits.GuildPresences,
+  ]);
+  const bob = discord.member(server, "bob");
+  await discord.start(client, { commands: [] });
+  alice.setPresence({ status: "idle" });
+  bob.setPresence({ status: "dnd" });
+  await discord.waitForIdle();
+  const guild = client.guilds.cache.get(server.id)!;
+  guild.presences.cache.clear();
+
+  // Act
+  await guild.members.fetch({ user: [alice.id], withPresences: true });
+
+  // Assert
+  expect(guild.presences.cache.map((p) => p.status)).toEqual(["idle"]);
+});

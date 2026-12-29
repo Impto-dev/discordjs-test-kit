@@ -79,15 +79,10 @@ export function guildPayload(guild: GuildRecord) {
   return {
     id: guild.id,
     name: guild.name,
-    icon: null,
+    ...guild.settings,
     splash: null,
     discovery_splash: null,
     owner_id: guild.ownerId,
-    afk_channel_id: null,
-    afk_timeout: 300,
-    verification_level: 0,
-    default_message_notifications: 0,
-    explicit_content_filter: 0,
     roles: [...guild.roles.values()],
     // The emoji object's `user` comes only from the List and Get Routes (docs.discord.food
     // resources/emoji); the guild object leaves it out (inferred for stickers).
@@ -98,20 +93,34 @@ export function guildPayload(guild: GuildRecord) {
     features: featuresOf(guild),
     mfa_level: 0,
     application_id: null,
-    system_channel_id: null,
-    system_channel_flags: 0,
-    rules_channel_id: null,
     vanity_url_code: null,
-    description: null,
     banner: null,
+    // The rest is what the test guild answered for a server without boosts (2026-12-29).
     premium_tier: 0,
-    preferred_locale: "en-US",
-    public_updates_channel_id: null,
+    premium_subscription_count: 0,
+    nsfw: false,
     nsfw_level: 0,
-    premium_progress_bar_enabled: false,
-    safety_alerts_channel_id: null,
+    max_members: 25_000_000,
+    max_presences: null,
+    max_video_channel_users: 25,
+    max_stage_video_channel_users: 50,
+    hub_type: null,
+    incidents_data: null,
   };
 }
+
+/** The presences of those of `userIds` who are online. */
+export const onlinePresences = (
+  state: DiscordState,
+  guild: GuildRecord,
+  userIds: Iterable<string>,
+) =>
+  [...userIds].flatMap((id) => {
+    const presence = state.presences.get(id);
+    return presence && presence.status !== "offline"
+      ? [{ ...presence, guild_id: guild.id }]
+      : [];
+  });
 
 export function guildCreatePayload(
   state: DiscordState,
@@ -165,12 +174,7 @@ export function guildCreatePayload(
     // large_threshold members". Members who never came online send none (inferred).
     presences:
       intents & GatewayIntentBits.GuildPresences
-        ? [...guild.members.keys()].flatMap((id) => {
-            const presence = state.presences.get(id);
-            return presence && presence.status !== "offline"
-              ? [{ ...presence, guild_id: guild.id }]
-              : [];
-          })
+        ? onlinePresences(state, guild, guild.members.keys())
         : [],
     // "Array of partial voice state objects" without guild_id (gateway-events#guild-create).
     voice_states: voiceStates.map(({ guild_id: _, ...voice }) => voice),

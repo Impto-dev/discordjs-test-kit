@@ -388,3 +388,38 @@ it("gives a role its color, whichever way the bot names it", async () => {
   expect(red.colors.secondaryColor).toBeNull();
   expect(old.colors.primary_color).toBe(0x00ff00);
 });
+
+it("knows the bot's own role, which nobody can hand out", async () => {
+  // Arrange
+  const { client, guild, vip, alice, owner } = await world();
+  const own = guild.roles.botRoleFor(client.user!);
+
+  // Act
+  const member = await guild.members.fetch(alice.id);
+  const given = client.rest.put(
+    Routes.guildMemberRole(guild.id, alice.id, own!.id),
+  );
+
+  // Assert
+  expect(own).toMatchObject({ name: "bot", managed: true });
+  await expect(given).rejects.toMatchObject({ code: 50013 });
+  expect(member.roles.cache.has(own!.id)).toBe(false);
+  // As a test reaches it: a role the bot's own code found.
+  const handle = { id: own!.id, name: own!.name } as typeof vip;
+  expect(() => owner.giveRole(alice, handle)).toThrow(
+    "bot is a bot's own role, which nobody can give or take",
+  );
+});
+
+it("refuses a role's name over 100 characters and a color that isn't one", async () => {
+  const { guild, client } = await world();
+  const create = (body: object) =>
+    client.rest.post(Routes.guildRoles(guild.id), { body });
+
+  await expect(create({ name: "x".repeat(101) })).rejects.toThrow(
+    "name[BASE_TYPE_BAD_LENGTH]",
+  );
+  await expect(create({ color: 0x1000000 })).rejects.toThrow(
+    "color[NUMBER_TYPE_MAX]",
+  );
+});

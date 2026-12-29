@@ -139,6 +139,24 @@ export interface Joining {
   pending?: boolean | undefined;
 }
 
+/** What a bot with Manage Server changes about a guild, besides its name (resources/guild). */
+export interface GuildSettings {
+  icon?: string | null;
+  verification_level?: number;
+  default_message_notifications?: number;
+  explicit_content_filter?: number;
+  afk_channel_id?: string | null;
+  afk_timeout?: number;
+  system_channel_id?: string | null;
+  system_channel_flags?: number;
+  rules_channel_id?: string | null;
+  public_updates_channel_id?: string | null;
+  safety_alerts_channel_id?: string | null;
+  preferred_locale?: string;
+  description?: string | null;
+  premium_progress_bar_enabled?: boolean;
+}
+
 export interface GuildRecord {
   id: string;
   name: string;
@@ -155,6 +173,7 @@ export interface GuildRecord {
   stickers: Map<string, APISticker & { user: APIUser }>;
   /** Soundboard sounds by id, each with the user who uploaded it. */
   soundboardSounds: Map<string, APISoundboardSound & { user: APIUser }>;
+  settings: Required<GuildSettings>;
   /** The widget settings; disabled with no invite channel until changed (inferred, not checked). */
   widget: { enabled: boolean; channel_id: string | null };
   /** When members were last seen, by user id; a member not listed was seen just now. */
@@ -310,6 +329,22 @@ export class DiscordState extends EventEmitter<{
       emojis: new Map(),
       stickers: new Map(),
       soundboardSounds: new Map(),
+      settings: {
+        icon: null,
+        verification_level: 0,
+        default_message_notifications: 0,
+        explicit_content_filter: 0,
+        afk_channel_id: null,
+        afk_timeout: 300,
+        system_channel_id: null,
+        system_channel_flags: 0,
+        rules_channel_id: null,
+        public_updates_channel_id: null,
+        safety_alerts_channel_id: null,
+        preferred_locale: "en-US",
+        description: null,
+        premium_progress_bar_enabled: false,
+      },
       widget: { enabled: false, channel_id: null },
       lastSeen: new Map(),
     };
@@ -345,7 +380,7 @@ export class DiscordState extends EventEmitter<{
 
   createRole(
     guildId: string,
-    input: { name: string; permissions: bigint },
+    input: { name: string; permissions: bigint; botId?: string },
   ): APIRole {
     const guild = this.requireGuild(guildId);
     const role: APIRole = {
@@ -355,6 +390,9 @@ export class DiscordState extends EventEmitter<{
       position:
         1 + Math.max(...[...guild.roles.values()].map((r) => r.position)),
       permissions: String(input.permissions),
+      // topics/permissions#role-object: the role a bot joins with is managed, and names the bot in
+      // its tags, which discord.js's guild.roles.botRoleFor reads.
+      ...(input.botId && { managed: true, tags: { bot_id: input.botId } }),
     };
     guild.roles.set(role.id, role);
     return role;
@@ -382,6 +420,16 @@ export class DiscordState extends EventEmitter<{
     if ("guild_id" in channel && channel.guild_id) {
       const guild = this.requireGuild(channel.guild_id);
       guild.channelIds = guild.channelIds.filter((c) => c !== id);
+      // The test guild's settings no longer named a deleted channel (2026-12-29).
+      const { settings } = guild;
+      for (const key of [
+        "afk_channel_id",
+        "system_channel_id",
+        "rules_channel_id",
+        "public_updates_channel_id",
+        "safety_alerts_channel_id",
+      ] as const)
+        if (settings[key] === id) settings[key] = null;
     }
     return channel;
   }

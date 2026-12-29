@@ -1,5 +1,15 @@
 import { once } from "node:events";
-import { Client, Events, GatewayIntentBits } from "discord.js";
+import {
+  AuditLogEvent,
+  Client,
+  Events,
+  GatewayIntentBits,
+  GuildVerificationLevel,
+  Locale,
+  Routes,
+  type Guild,
+  type TextChannel,
+} from "discord.js";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { createDiscordMock, type DiscordMock } from "../src/internal/mock.js";
 import { Permission } from "../src/internal/payloads.js";
@@ -235,4 +245,137 @@ it("tells the bot the guild changed when it edits the widget", async () => {
 
   // Assert
   expect((await updated)[1].widgetEnabled).toBe(true);
+});
+
+it("changes the server's settings, tells the bot what changed and who did it", async () => {
+  const guild = mock.createGuild("g");
+  const lobby = mock.createTextChannel(guild, "lobby");
+  mock.grantBot(
+    Permission.ManageGuild |
+      Permission.ViewAuditLog |
+      Permission.ManageChannels,
+  );
+  await login();
+  const cached = client.guilds.cache.get(guild.id)!;
+  const updated = once(client, Events.GuildUpdate);
+
+  // discord.js sends the reason in the body too, which Discord ignores.
+  await cached.edit({
+    verificationLevel: GuildVerificationLevel.Medium,
+    systemChannel: lobby.id,
+    preferredLocale: Locale.French,
+    description: "A quiet place",
+    reason: "raid",
+  });
+
+  const [before, after] = (await updated) as [Guild, Guild];
+  expect([before.verificationLevel, after.verificationLevel]).toEqual([
+    GuildVerificationLevel.None,
+    GuildVerificationLevel.Medium,
+  ]);
+  const { entries } = await cached.fetchAuditLogs({
+    type: AuditLogEvent.GuildUpdate,
+  });
+  expect(entries.first()).toMatchObject({
+    reason: "raid",
+    changes: [
+      { key: "verification_level", old: 0, new: 2 },
+      { key: "system_channel_id", new: lobby.id },
+      { key: "preferred_locale", old: "en-US", new: "fr" },
+      { key: "description", new: "A quiet place" },
+    ],
+  });
+  await client.channels.cache.get(lobby.id)!.delete();
+  expect((await cached.fetch()).systemChannelId).toBe(null);
+  mock.assertNoUnhandledRequests();
+});
+
+it.each([
+  [{ verification_level: 9 }, "verification_level[ENUM_TYPE_COERCE]"],
+  [{ afk_timeout: 61 }, "afk_timeout[ENUM_TYPE_COERCE]"],
+  [{ preferred_locale: "xx" }, "preferred_locale[ENUM_TYPE_COERCE]"],
+  [{ description: "x".repeat(301) }, "description[BASE_TYPE_MAX_LENGTH]"],
+  [{ name: "a" }, "name[BASE_TYPE_BAD_LENGTH]"],
+  [{ name: null }, "name[BASE_TYPE_REQUIRED]"],
+])("refuses the server settings %j", async (body, problem) => {
+  const guild = mock.createGuild("g");
+  mock.grantBot(Permission.ManageGuild);
+  await login();
+
+  const edit = client.rest.patch(Routes.guild(guild.id), { body });
+
+  await expect(edit).rejects.toThrow(problem);
+});
+
+it("takes only a voice channel for the AFK channel, and a text channel for the system one", async () => {
+  const guild = mock.createGuild("g");
+  const lobby = mock.createTextChannel(guild, "lobby");
+  const lounge = mock.createVoiceChannel(guild, "Lounge");
+  mock.grantBot(Permission.ManageGuild);
+  await login();
+  const cached = client.guilds.cache.get(guild.id)!;
+
+  const text = cached.setAFKChannel(lobby.id);
+  const voice = cached.setSystemChannel(lounge.id);
+
+  await expect(text).rejects.toThrow("afk_channel_id[INVALID_CHANNEL]");
+  await expect(voice).rejects.toThrow("system_channel_id[INVALID_CHANNEL]");
+  expect((await cached.setAFKChannel(lounge.id)).afkChannelId).toBe(lounge.id);
+});
+
+it("shows a server without boosts, with Discord's limits", async () => {
+  const guild = mock.createGuild("g");
+
+  await login();
+
+  expect(client.guilds.cache.get(guild.id)).toMatchObject({
+    premiumSubscriptionCount: 0,
+    maximumMembers: 25_000_000,
+    maxVideoChannelUsers: 25,
+    maxStageVideoChannelUsers: 50,
+  });
+});
+
+it("refuses an id that isn't one, such as undefined or a name", async () => {
+  const guild = mock.createGuild("g");
+  const general = mock.createTextChannel(guild, "general");
+  mock.grantBot(Permission.SendMessages | Permission.ReadMessageHistory);
+  await login();
+  const channel = client.channels.cache.get(general.id) as TextChannel;
+
+  await expect(channel.messages.fetch("Some words")).rejects.toMatchObject({
+    code: 50035,
+    rawError: {
+      errors: {
+        message_id: {
+          _errors: [
+            {
+              code: "NUMBER_TYPE_COERCE",
+              message: 'Value "Some words" is not snowflake.',
+            },
+          ],
+        },
+      },
+    },
+  });
+  await expect(client.users.fetch("undefined")).rejects.toThrow(
+    "user_id[NUMBER_TYPE_COERCE]",
+  );
+  await expect(channel.messages.fetch({ after: "last" })).rejects.toThrow(
+    "after[NUMBER_TYPE_COERCE]",
+  );
+  await expect(
+    channel.send({ content: "x", reply: { messageReference: "oops" } }),
+  ).rejects.toThrow("message_reference.message_id[NUMBER_TYPE_COERCE]");
+  await expect(client.users.fetch("0")).rejects.toMatchObject({ code: 10013 });
+});
+
+it("answers 404 for the welcome screen of a server without one, even with Manage Server", async () => {
+  const guild = mock.createGuild("g");
+  mock.grantBot(Permission.ManageGuild);
+  await login();
+
+  const screen = client.guilds.cache.get(guild.id)!.fetchWelcomeScreen();
+
+  await expect(screen).rejects.toMatchObject({ code: 10069 });
 });

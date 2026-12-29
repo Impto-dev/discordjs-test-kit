@@ -10,6 +10,7 @@ import {
   type RESTPutAPIGuildBanJSONBody,
 } from "discord-api-types/v10";
 import { change, reasonOf, recordAudit } from "./audit.js";
+import { badLength, outOfRange, formError } from "./limits.js";
 import type { DiscordMock } from "./mock.js";
 import { computePermissions, Permission } from "./payloads.js";
 import {
@@ -20,6 +21,7 @@ import {
 } from "./rest.js";
 import {
   announceRole,
+  canHandOut,
   canReach,
   compareRoles,
   editRole,
@@ -40,6 +42,12 @@ import { setVoiceState, voiceStateOf } from "./voice.js";
 // topics/permissions#permission-hierarchy, and docs.discord.food/resources/guild. Which JSON code
 // each refusal carries isn't documented per route: the pairings below come from Discord's code
 // table and are inferred, not checked.
+
+/** What the test guild refused in a role (2026-12-29). An empty name is left as the kit had it. */
+const roleProblems = ({ name, color }: Record<string, unknown>) => [
+  ...(name ? badLength(["name"], name, 1, 100) : []),
+  ...outOfRange(["color"], color, 0, 0xffffff),
+];
 
 const unknownMember = () => respond.error(404, 10007, "Unknown Member");
 const unknownRole = () => respond.error(404, 10011, "Unknown Role");
@@ -183,7 +191,7 @@ export function registerMemberRoutes(
         ];
         if (
           !botHas(guild, Permission.ManageRoles) ||
-          changed.some((id) => !canReach(guild, bot, guild.roles.get(id)!))
+          changed.some((id) => !canHandOut(guild, bot, guild.roles.get(id)!))
         )
           return respond.missingPermissions();
       }
@@ -345,7 +353,10 @@ export function registerMemberRoutes(
       if (!member) return unknownMember();
       const role = guild.roles.get(req.params.roleId!);
       if (!role) return unknownRole();
-      if (!botHas(guild, Permission.ManageRoles) || !canReach(guild, bot, role))
+      if (
+        !botHas(guild, Permission.ManageRoles) ||
+        !canHandOut(guild, bot, role)
+      )
         return respond.missingPermissions();
       setMemberRole(mock, guild, member, role, add, {
         id: bot,
@@ -657,6 +668,8 @@ export function registerMemberRoutes(
         !grantable(guild, body.permissions)
       )
         return respond.missingPermissions();
+      const invalid = formError(roleProblems(body));
+      if (invalid) return invalid;
       const everyone = guild.roles.get(guild.id)!;
       const { color: _, colors: __, ...settings } = body;
       const role: APIRole = {
@@ -695,6 +708,8 @@ export function registerMemberRoutes(
         !grantable(guild, body.permissions)
       )
         return respond.missingPermissions();
+      const invalid = formError(roleProblems(body));
+      if (invalid) return invalid;
       const { permissions, color: _, colors: __, ...changes } = body;
       editRole(
         mock,
@@ -725,6 +740,7 @@ export function registerMemberRoutes(
         return respond.error(400, 50028, "Invalid Role");
       if (!botHas(guild, Permission.ManageRoles) || !canReach(guild, bot, role))
         return respond.missingPermissions();
+      if (role.managed) return rest.gap("deleting another bot's role");
       guild.roles.delete(role.id);
       for (const member of guild.members.values())
         member.roles = member.roles.filter((id) => id !== role.id);

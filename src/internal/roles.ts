@@ -47,6 +47,13 @@ export const canReach = (guild: GuildRecord, userId: string, role: APIRole) =>
   compareRoles(role, highestRole(guild, userId)) < 0;
 
 /**
+ * Whether `userId` can give the role to a member, or take it. Nobody gives a managed role, one a bot
+ * or an integration came with, even below their own (test guild, 2026-12-29); taking it is inferred.
+ */
+export const canHandOut = (guild: GuildRecord, userId: string, role: APIRole) =>
+  !role.managed && canReach(guild, userId, role);
+
+/**
  * Whether `userId` can act on `targetId`, whose highest role must be lower than theirs. Nobody acts
  * on the owner (discord.js GuildMember.manageable).
  */
@@ -199,6 +206,10 @@ export function moderateMemberRole(
   role: APIRole,
   held: boolean,
 ) {
+  if (role.managed)
+    throw new Error(
+      `discordjs-test-kit: ${role.name} is a bot's own role, which nobody can give or take`,
+    );
   requireReach(
     mock,
     guild,

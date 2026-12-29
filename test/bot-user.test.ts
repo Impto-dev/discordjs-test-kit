@@ -214,3 +214,20 @@ it("answers the bot's application on the OAuth2 route too", async () => {
   // Assert
   expect(app.id).toBe(client.user!.id);
 });
+
+it("describes the bot's application: its servers, and the intents turned on for it", async () => {
+  await login();
+
+  const application = await client.application!.fetch();
+
+  expect(application).toMatchObject({
+    approximateGuildCount: 1,
+    approximateUserInstallCount: 0,
+    botPublic: true,
+  });
+  expect(application.flags.toArray()).toEqual([
+    "GatewayPresenceLimited",
+    "GatewayGuildMembersLimited",
+    "GatewayMessageContentLimited",
+  ]);
+});

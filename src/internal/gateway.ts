@@ -3,6 +3,7 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { constants as zlibConstants, createDeflate } from "node:zlib";
 import {
+  ApplicationFlags,
   GatewayDispatchEvents,
   GatewayIntentBits,
   GatewayOpcodes,
@@ -17,6 +18,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { gatewayShows, hidden, reachesThread, sees } from "./access.js";
 import {
   guildCreatePayload,
+  onlinePresences,
   soundboardSoundsOf,
   withoutContent,
 } from "./payloads.js";
@@ -26,6 +28,21 @@ const PRIVILEGED =
   GatewayIntentBits.GuildMembers |
   GatewayIntentBits.GuildPresences |
   GatewayIntentBits.MessageContent;
+
+/**
+ * resources/application#application-object-application-flags: the intents turned on in the developer
+ * portal, as the flags an app under 100 servers has (the test guild's app had all three, 2026-12-29).
+ */
+export const applicationFlags = (privilegedIntents: number) =>
+  (privilegedIntents & GatewayIntentBits.GuildPresences
+    ? ApplicationFlags.GatewayPresenceLimited
+    : 0) |
+  (privilegedIntents & GatewayIntentBits.GuildMembers
+    ? ApplicationFlags.GatewayGuildMembersLimited
+    : 0) |
+  (privilegedIntents & GatewayIntentBits.MessageContent
+    ? ApplicationFlags.GatewayMessageContentLimited
+    : 0);
 
 interface Session {
   id: string;
@@ -159,7 +176,10 @@ export class Gateway {
             session_id: session.id,
             resume_gateway_url: this.url,
             shard: [0, 1],
-            application: { id: this.state.applicationId, flags: 0 },
+            application: {
+              id: this.state.applicationId,
+              flags: applicationFlags(this.options.privilegedIntents),
+            },
           });
           // gateway-events#guild-create, scenario 1: "Guilds that are unavailable due to an outage
           // will send a Guild Delete event."
@@ -228,7 +248,7 @@ export class Gateway {
    * (events/gateway-events#request-guild-members): one guild_id per request; the whole list
    * (query "") needs GUILD_MEMBERS; a `query` is a username prefix capped at 100 members;
    * `user_ids` is capped at 100 and unknown ids come back in `not_found`; presences need
-   * GUILD_PRESENCES, else they're off. What Discord does when a rule is broken is unchecked: a Gap.
+   * GUILD_PRESENCES, else they're off, and hold the online members' (inferred). What Discord does when a rule is broken is unchecked: a Gap.
    */
   private requestGuildMembers(
     session: Session,
@@ -249,8 +269,6 @@ export class Gateway {
       return this.options.recordGap(
         `gateway op 8 for unknown guild ${guildId}`,
       );
-    if (d.presences && session.intents & GatewayIntentBits.GuildPresences)
-      return this.options.recordGap("gateway op 8 with presences");
     const all = [...guild.members.values()];
     let members: typeof all;
     let notFound: string[] | undefined;
@@ -272,16 +290,29 @@ export class Gateway {
     } else {
       return this.options.recordGap("gateway op 8 without query or user_ids");
     }
+    const withPresences =
+      d.presences && session.intents & GatewayIntentBits.GuildPresences;
     const chunkCount = Math.max(1, Math.ceil(members.length / 1000));
-    for (let index = 0; index < chunkCount; index++)
+    for (let index = 0; index < chunkCount; index++) {
+      const chunk = members.slice(index * 1000, (index + 1) * 1000);
       this.send(session, GatewayDispatchEvents.GuildMembersChunk, {
         guild_id: guild.id,
-        members: members.slice(index * 1000, (index + 1) * 1000),
+        members: chunk,
         chunk_index: index,
         chunk_count: chunkCount,
         ...(notFound?.length && index === 0 ? { not_found: notFound } : {}),
+        ...(withPresences
+          ? {
+              presences: onlinePresences(
+                this.state,
+                guild,
+                chunk.map((m) => m.user.id),
+              ),
+            }
+          : {}),
         ...(d.nonce !== undefined ? { nonce: d.nonce } : {}),
       });
+    }
   }
 
   private requestSoundboardSounds(
