@@ -132,6 +132,8 @@ import { announceTyping, registerTypingRoute } from "./typing.js";
 import { VoiceServer } from "./voice-server.js";
 import {
   botVoiceStateUpdate,
+  emptyVoiceChannel,
+  forgetVoiceState,
   registerVoiceRoutes,
   isFull,
   setVoiceState,
@@ -774,8 +776,7 @@ export class DiscordMock {
    * GUILD_MEMBER_REMOVE { guild_id, user }, sent only with GUILD_MEMBERS.
    */
   removeMember(guild: GuildRecord, user: APIUser) {
-    // Their voice state goes with them, without an event (inferred, not checked).
-    this.state.voiceStates.get(guild.id)?.delete(user.id);
+    forgetVoiceState(this, guild, user.id);
     if (!this.state.guilds.get(guild.id)?.members.delete(user.id))
       throw new Error(
         `discordjs-test-kit: ${user.username} isn't a member of ${guild.name}`,
@@ -834,8 +835,8 @@ export class DiscordMock {
       GatewayIntentBits.Guilds,
     );
     guild.members.delete(bot.id);
-    this.voiceServer.end(guild.id);
-    this.state.voiceStates.get(guild.id)?.delete(bot.id);
+    this.voiceServer.end(guild.id, { alone: false });
+    forgetVoiceState(this, guild, bot.id);
   }
 
   private announceChannel(channel: APIChannel) {
@@ -2790,6 +2791,12 @@ export class DiscordMock {
             : this.checkBotPerms(channel, Permission.ManageThreads) &&
               this.checkBotPerms(channel, Permission.ManageChannels);
         if (denied) return denied;
+        if ("guild_id" in channel && channel.guild_id)
+          emptyVoiceChannel(
+            this,
+            state.requireGuild(channel.guild_id),
+            channel.id,
+          );
         state.deleteChannel(channel.id);
         if (thread)
           this.gateway.dispatch(

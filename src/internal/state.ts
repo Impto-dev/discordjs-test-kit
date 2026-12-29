@@ -218,6 +218,11 @@ export class DiscordState extends EventEmitter<{
   readonly commands = new Map<string, Map<string, APIApplicationCommand>>();
   /** Who is in a voice channel, by guild id, then user id. */
   readonly voiceStates = new Map<string, Map<string, APIVoiceState>>();
+  /** What a voice channel last had for a status and a session, by channel id. */
+  readonly voiceSessions = new Map<
+    string,
+    { status?: string | null; voice_start_time?: number | null }
+  >();
   /** Command permission overrides by guild id, then command id (or the application id for all). */
   readonly commandPermissions = new Map<
     string,
@@ -417,6 +422,7 @@ export class DiscordState extends EventEmitter<{
     for (const [webhookId, webhook] of this.webhooks)
       if (webhook.channelId === id) this.webhooks.delete(webhookId);
     this.channels.delete(id);
+    this.voiceSessions.delete(id);
     for (const message of this.messages.get(id) ?? [])
       this.parts.delete(message.id);
     this.messages.delete(id);

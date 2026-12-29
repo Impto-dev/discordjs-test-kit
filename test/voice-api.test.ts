@@ -64,6 +64,32 @@ it("hears a music bot play in the member's voice channel", async () => {
   expect(discord.botVoiceChannel(server)?.id).toBe(lobby.id);
 });
 
+it("says Discord ignored the bot joining a channel it can't connect to", async () => {
+  // Arrange
+  const discord = await createDiscord();
+  const server = discord.guild("g");
+  const lobby = discord.voiceChannel(server, "lobby");
+  discord.deny(lobby, "bot", Permission.Connect);
+  const client = new Client({
+    intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates],
+    ...discord.clientOptions,
+  });
+  await discord.start(client);
+
+  // Act
+  const connection = joinVoiceChannel({
+    channelId: lobby.id,
+    guildId: server.id,
+    adapterCreator: client.guilds.cache.get(server.id)!.voiceAdapterCreator,
+  });
+
+  // Assert
+  await expect(discord.waitForSound(lobby)).rejects.toThrow(
+    "Discord ignored the bot joining lobby, where it lacks View Channel and Connect",
+  );
+  connection.destroy();
+});
+
 it("says why it didn't hear the bot", async () => {
   const discord = await createDiscord();
   const server = discord.guild("g");

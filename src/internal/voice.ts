@@ -5,7 +5,7 @@ import {
   type APIVoiceState,
   type APIChannel,
 } from "discord-api-types/v10";
-import { lengthOf } from "./limits.js";
+import { formError, tooLong } from "./limits.js";
 import type { DiscordMock } from "./mock.js";
 import { computePermissions, Permission } from "./payloads.js";
 import { respond, type RestHandler } from "./rest.js";
@@ -76,6 +76,10 @@ export function setVoiceState(
     voice.request_to_speak_timestamp = change.requestToSpeakTimestamp;
   if (voice.channel_id) states.set(userId, voice);
   else states.delete(userId);
+  if (userId === state.bot.id && previous && previous !== voice.channel_id)
+    mock.voiceServer.end(guild.id, {
+      alone: inVoice(mock, guild, previous) === 0,
+    });
   mock.gateway.dispatch(
     GatewayDispatchEvents.VoiceStateUpdate,
     { ...voice, member },
@@ -90,8 +94,8 @@ export function setVoiceState(
  * (gateway-events#voice-channel-start-time-update: "Sent when a voice channel session is started
  * or ended", null when ended), both under GUILDS (using-gateway#list-of-intents). Contract run
  * 45915019593 got the start right after the bot's own VOICE_STATE_UPDATE, and a
- * VOICE_CHANNEL_STATUS_UPDATE with a null status once it left. That the status clears when the
- * session ends, and the order of the two events then, are inferred, not checked.
+ * VOICE_CHANNEL_STATUS_UPDATE with a null status once it left. On a move, the channel left ends its
+ * session before the one joined starts (test guild, 2026-12-29).
  */
 function voiceSessions(
   mock: DiscordMock,
@@ -99,30 +103,116 @@ function voiceSessions(
   left: string | null,
   joined: string | null,
 ) {
-  const inside = (channelId: string) =>
-    [...(mock.state.voiceStates.get(guild.id)?.values() ?? [])].filter(
-      (v) => v.channel_id === channelId,
-    ).length;
-  const send = (t: GatewayDispatchEvents, d: Record<string, unknown>) =>
-    mock.gateway.dispatch(t, d, GatewayIntentBits.Guilds);
-  if (joined && inside(joined) === 1)
-    send(GatewayDispatchEvents.VoiceChannelStartTimeUpdate, {
-      id: joined,
-      guild_id: guild.id,
+  if (left && inVoice(mock, guild, left) === 0) {
+    setVoiceSession(mock, guild, left, { voice_start_time: null });
+    setVoiceSession(mock, guild, left, { status: null });
+  }
+  if (joined && inVoice(mock, guild, joined) === 1)
+    setVoiceSession(mock, guild, joined, {
       voice_start_time: Math.floor(Date.now() / 1000),
     });
-  if (left && inside(left) === 0) {
-    send(GatewayDispatchEvents.VoiceChannelStartTimeUpdate, {
-      id: left,
-      guild_id: guild.id,
-      voice_start_time: null,
-    });
-    send(GatewayDispatchEvents.VoiceChannelStatusUpdate, {
-      id: left,
-      guild_id: guild.id,
-      status: null,
-    });
+}
+
+/** `userId` leaves `guild`, and its voice channel with it, without a VOICE_STATE_UPDATE (inferred). */
+export function forgetVoiceState(
+  mock: DiscordMock,
+  guild: GuildRecord,
+  userId: string,
+) {
+  const states = mock.state.voiceStates.get(guild.id);
+  const voice = states?.get(userId);
+  if (!voice) return;
+  states!.delete(userId);
+  voiceSessions(mock, guild, voice.channel_id, null);
+}
+
+/** Changes what CHANNEL_INFO answers for `channelId`, and tells bots with GUILDS. */
+function setVoiceSession(
+  mock: DiscordMock,
+  guild: GuildRecord,
+  channelId: string,
+  change: { status: string | null } | { voice_start_time: number | null },
+) {
+  const known = mock.state.voiceSessions;
+  known.set(channelId, { ...known.get(channelId), ...change });
+  mock.gateway.dispatch(
+    "status" in change
+      ? GatewayDispatchEvents.VoiceChannelStatusUpdate
+      : GatewayDispatchEvents.VoiceChannelStartTimeUpdate,
+    { id: channelId, guild_id: guild.id, ...change },
+    GatewayIntentBits.Guilds,
+  );
+}
+
+/** How many are in voice channel `channelId`. */
+function inVoice(
+  { state }: DiscordMock,
+  guild: GuildRecord,
+  channelId: string,
+) {
+  return [...(state.voiceStates.get(guild.id)?.values() ?? [])].filter(
+    (v) => v.channel_id === channelId,
+  ).length;
+}
+
+/**
+ * Takes everyone out of voice channel `channelId`, which is being deleted. The test guild sent a
+ * VOICE_STATE_UPDATE with a null channel for the bot, then CHANNEL_DELETE, and nothing about the
+ * channel's session (2026-12-29). That the other members get one too is inferred.
+ */
+export function emptyVoiceChannel(
+  mock: DiscordMock,
+  guild: GuildRecord,
+  channelId: string,
+) {
+  const states = mock.state.voiceStates.get(guild.id);
+  const inside = [...(states?.values() ?? [])].filter(
+    (v) => v.channel_id === channelId,
+  );
+  for (const voice of inside) {
+    states!.delete(voice.user_id);
+    mock.gateway.dispatch(
+      GatewayDispatchEvents.VoiceStateUpdate,
+      {
+        ...voice,
+        channel_id: null,
+        member: guild.members.get(voice.user_id),
+      },
+      GatewayIntentBits.GuildVoiceStates,
+    );
+    // With two bots in the channel, the test guild closed one with 4014 and the last with 4022; alone,
+    // a bot got 4022 (2026-12-29). That members outlast the bot here is a choice.
+    if (voice.user_id === mock.state.bot.id)
+      mock.voiceServer.end(guild.id, { alone: inside.length === 1 });
   }
+}
+
+/**
+ * Hands the bot a voice server for the channel it's in now: VOICE_SERVER_UPDATE with a new session,
+ * after it joined, moved itself, or was moved by a moderator.
+ */
+export async function sendVoiceServer(
+  mock: DiscordMock,
+  guild: GuildRecord,
+  send = (t: string, d: unknown) => mock.gateway.dispatch(t, d),
+) {
+  const bot = mock.state.bot.id;
+  const voice = voiceStateOf(mock, guild, bot);
+  if (!voice?.channel_id) return;
+  const session = mock.voiceServer.open(
+    guild.id,
+    voice.channel_id,
+    bot,
+    voice.session_id,
+  );
+  const endpoint = await mock.voiceServer.endpoint();
+  // Moved or disconnected while the server was starting: that sent its own.
+  if (mock.voiceServer.sessions.get(guild.id) !== session) return;
+  send(GatewayDispatchEvents.VoiceServerUpdate, {
+    token: session.token,
+    guild_id: guild.id,
+    endpoint,
+  });
 }
 
 /**
@@ -148,9 +238,12 @@ export function isFull(
  * channel_id, VOICE_STATE_UPDATE (the bot's, with its session_id, under GUILD_VOICE_STATES, so
  * @discordjs/voice needs that intent) then VOICE_SERVER_UPDATE with a new token and the fake
  * voice server's endpoint, to the session that asked; with null, the bot leaves and its voice
- * connection closes with 4014. "When the voice channel is full, you will not receive the Voice State
- * Update or Voice Server Update events", unless the bot has Move Members. Joining without View
- * Channel and Connect, or anything but a voice or stage channel of a guild the bot is in, is a Gap.
+ * connection closes. "When the voice channel is full, you will not receive the Voice State
+ * Update or Voice Server Update events", unless the bot has Move Members. The test guild (2026-12-29)
+ * sent nothing either for a channel the bot can't see or connect to, a text channel or an unknown
+ * one, and left the bot where it was. Joining the channel it's already in sent the
+ * VOICE_STATE_UPDATE alone, no new voice server, twice in a row included; once its connection has
+ * dropped, that it gets a new one is inferred. Voice in a guild the bot isn't in is a Gap.
  */
 export async function botVoiceStateUpdate(
   mock: DiscordMock,
@@ -168,12 +261,16 @@ export async function botVoiceStateUpdate(
     return void mock.rest.gap(`voice in a guild the bot isn't in`);
   const bot = state.bot.id;
   if (d.channel_id === null) {
-    mock.voiceServer.end(guild.id);
     if (voiceStateOf(mock, guild, bot))
       setVoiceState(mock, guild, bot, { channelId: null });
     return;
   }
   const channel = state.channels.get(d.channel_id);
+  const ignored = (why: string) =>
+    void mock.voiceServer.refusals.set(guild.id, {
+      channelId: d.channel_id!,
+      why: `Discord ignored the bot joining ${channel?.name ?? d.channel_id}, ${why}`,
+    });
   if (
     !channel ||
     !("guild_id" in channel) ||
@@ -181,30 +278,20 @@ export async function botVoiceStateUpdate(
     (channel.type !== ChannelType.GuildVoice &&
       channel.type !== ChannelType.GuildStageVoice)
   )
-    return void mock.rest.gap(`voice in ${d.channel_id}, not a voice channel`);
+    return ignored("which isn't a voice channel of that server");
   const perms = computePermissions(state, guild, bot, channel);
   const needed = Permission.ViewChannel | Permission.Connect;
   if ((perms & needed) !== needed)
-    return void mock.rest.gap("joining voice without View Channel and Connect");
-  if (isFull(mock, guild, bot, channel)) return;
-  const endpoint = await mock.voiceServer.endpoint();
+    return ignored("where it lacks View Channel and Connect");
+  if (isFull(mock, guild, bot, channel)) return ignored("which is full");
+  const session = mock.voiceServer.sessions.get(guild.id);
+  const connected = session?.channelId === channel.id && !session.dropped;
   setVoiceState(mock, guild, bot, {
     channelId: channel.id,
     selfMute: d.self_mute ?? false,
     selfDeaf: d.self_deaf ?? false,
   });
-  const voice = voiceStateOf(mock, guild, bot)!;
-  const session = mock.voiceServer.open(
-    guild.id,
-    channel.id,
-    bot,
-    voice.session_id,
-  );
-  reply(GatewayDispatchEvents.VoiceServerUpdate, {
-    token: session.token,
-    guild_id: guild.id,
-    endpoint,
-  });
+  if (!connected) await sendVoiceServer(mock, guild, reply);
 }
 
 export function registerVoiceRoutes(
@@ -310,9 +397,9 @@ export function registerVoiceRoutes(
   // Set Voice Channel Status (Discord's resources/channel, docs.discord.food/resources/channel):
   // SET_VOICE_CHANNEL_STATUS, "and additionally the MANAGE_CHANNELS permission if the current user
   // is not connected to the voice channel"; up to 500 characters; fires Voice Channel Status
-  // Update. The contract run got 204 for a set and for a clear, connected. 50013 for a missing
-  // permission and 50035 for a long status are inferred, not checked. A channel that isn't a voice
-  // channel has no documented answer: a Gap.
+  // Update. On the test guild (2026-12-29) null, "" and no status at all clear it to "", a number is
+  // taken as text, the same status again is sent again, a channel nobody is in keeps its status, and
+  // a text channel answers 50024. 50013 for a missing permission is inferred, not checked.
   rest.route(
     "PUT",
     "/channels/:channelId/voice-status",
@@ -320,7 +407,11 @@ export function registerVoiceRoutes(
       const channel = state.channels.get(req.params.channelId!);
       if (!channel) return respond.unknownChannel();
       if (channel.type !== ChannelType.GuildVoice)
-        return rest.gap("a voice status on a channel that isn't voice");
+        return respond.error(
+          400,
+          50024,
+          "Cannot execute action on this channel type",
+        );
       const guild = state.requireGuild(channel.guild_id!);
       const connected =
         voiceStateOf(mock, guild, state.bot.id)?.channel_id === channel.id;
@@ -331,16 +422,10 @@ export function registerVoiceRoutes(
       );
       if (denied) return denied;
       const { status } = (req.body ?? {}) as { status?: unknown };
-      if (
-        status !== null &&
-        (typeof status !== "string" || lengthOf(status) > 500)
-      )
-        return respond.invalidFormBody();
-      mock.gateway.dispatch(
-        GatewayDispatchEvents.VoiceChannelStatusUpdate,
-        { id: channel.id, guild_id: guild.id, status: status || null },
-        GatewayIntentBits.Guilds,
-      );
+      const text = status == null ? "" : String(status);
+      const refused = formError(tooLong(["status"], text, 500));
+      if (refused) return refused;
+      setVoiceSession(mock, guild, channel.id, { status: text });
       return respond.noContent();
     }),
   );

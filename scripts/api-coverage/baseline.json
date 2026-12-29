@@ -6,7 +6,7 @@
     "notBotCallable": 15
   },
   "gateway": {
-    "covered": 66,
+    "covered": 67,
     "total": 79
   },
   "restCovered": [
@@ -216,6 +216,7 @@
     "AUTO_MODERATION_RULE_UPDATE",
     "CHANNEL_CREATE",
     "CHANNEL_DELETE",
+    "CHANNEL_INFO",
     "CHANNEL_PINS_UPDATE",
     "CHANNEL_UPDATE",
     "GUILD_AUDIT_LOG_ENTRY_CREATE",

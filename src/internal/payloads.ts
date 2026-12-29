@@ -7,7 +7,7 @@ import {
   type APIGuildMember,
   type APIMessage,
 } from "discord-api-types/v10";
-import { gatewayShows, hidden, sees } from "./access.js";
+import { overGateway, sees } from "./access.js";
 import type { DiscordState, GuildRecord } from "./state.js";
 
 // Every flag Discord documents, under the names discord.js uses (PermissionFlagsBits).
@@ -156,12 +156,10 @@ export function guildCreatePayload(
     members,
     // Channels inside GUILD_CREATE carry no guild_id; the guild is implied.
     channels: guild.channelIds.map((id) => {
-      const full = state.requireChannel(id);
-      const { guild_id: _, ...channel } = (
-        gatewayShows(state, full) ? full : hidden(full)
-      ) as APIChannel & {
-        guild_id?: string;
-      };
+      const { guild_id: _, ...channel } = overGateway(
+        state,
+        state.requireChannel(id),
+      ) as APIChannel & { guild_id?: string };
       return channel;
     }),
     // Active threads the bot can view (docs.discord.food/topics/threads#gateway-events).

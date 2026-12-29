@@ -161,3 +161,13 @@ export const permissionsIn = (
     channel,
     user.bot ? 0n : MEMBER_EXTRAS,
   );
+
+/**
+ * `channel` as the gateway sends it, which for a voice channel has its status once it has had one, null after
+ * its session ended (GUILD_CREATE and CHANNEL_UPDATE on the test guild, 2026-12-29). REST leaves it out.
+ */
+export function overGateway(state: DiscordState, channel: APIChannel) {
+  if (!gatewayShows(state, channel)) return hidden(channel);
+  const { status } = state.voiceSessions.get(channel.id) ?? {};
+  return status === undefined ? channel : { ...channel, status };
+}

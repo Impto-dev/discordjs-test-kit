@@ -81,6 +81,17 @@ it("moves, mutes and disconnects a member with Move and Mute Members", async () 
   let move = nextMove();
   await member.voice.setChannel(games.id);
   expect(await move).toEqual(["lobby", "games"]);
+  const moveTo = (channel_id: string) =>
+    client.rest.patch(Routes.guildMember(guild.id, alice.id), {
+      body: { channel_id },
+    });
+  await expect(moveTo("1572343051337342999")).rejects.toMatchObject({
+    code: 10003,
+    status: 400,
+  });
+  await expect(
+    moveTo(mock.createTextChannel(guild, "text").id),
+  ).rejects.toMatchObject({ code: 50024, status: 400 });
   await member.voice.setMute(true);
   expect(
     (await member.guild.voiceStates.fetch(alice.id, { force: true }))
@@ -162,6 +173,35 @@ it("tells the bot when a voice channel's session starts and ends", async () => {
   ]);
 });
 
+it("ends the session of the channel a member leaves before starting the one they join", async () => {
+  // Arrange
+  const { guild, lobby, games, alice } = world();
+  mock.joinVoice(guild, alice, lobby);
+  await login();
+  const sessions: [string, unknown][] = [];
+  const started = new Promise<void>((resolve) =>
+    client.on(
+      Events.Raw,
+      (packet: { t?: string; d: Record<string, string> }) => {
+        if (!packet.t?.startsWith("VOICE_CHANNEL_")) return;
+        sessions.push([packet.t, packet.d.id]);
+        if (packet.d.id === games.id) resolve();
+      },
+    ),
+  );
+
+  // Act
+  mock.joinVoice(guild, alice, games);
+  await started;
+
+  // Assert
+  expect(sessions).toEqual([
+    ["VOICE_CHANNEL_START_TIME_UPDATE", lobby.id],
+    ["VOICE_CHANNEL_STATUS_UPDATE", lobby.id],
+    ["VOICE_CHANNEL_START_TIME_UPDATE", games.id],
+  ]);
+});
+
 it("lists the voice regions a channel can use", async () => {
   // Arrange
   const { guild } = world();
@@ -224,4 +264,155 @@ it("refuses a voice status from a bot that isn't connected and lacks Manage Chan
 
   // Assert
   await expect(set).rejects.toMatchObject({ code: 50013 });
+});
+
+it("answers a bot that asks for its voice channels' status and start time", async () => {
+  // Arrange
+  const { guild, lobby, alice } = world();
+  mock.grantBot(
+    Permission.SetVoiceChannelStatus |
+      Permission.Connect |
+      Permission.ManageChannels,
+  );
+  await login();
+  const setStatus = (status: unknown) =>
+    client.rest.put(Routes.channelVoiceStatus(lobby.id), { body: { status } });
+  const ask = async (fields: string[]) => {
+    const answer = new Promise<{ id: string }[]>((resolve) => {
+      const hear = (packet: {
+        t?: string;
+        d: { channels: { id: string }[] };
+      }) => {
+        if (packet.t !== "CHANNEL_INFO") return;
+        client.off(Events.Raw, hear);
+        resolve(packet.d.channels);
+      };
+      client.on(Events.Raw, hear);
+    });
+    client.guilds.cache
+      .get(guild.id)!
+      .shard.send({ op: 43, d: { guild_id: guild.id, fields } });
+    return (await answer).find((channel) => channel.id === lobby.id);
+  };
+  const both = ["status", "voice_start_time", "unknown"];
+
+  // Act
+  const before = await ask(both);
+  await setStatus("raid night");
+  const empty = await ask(both);
+  mock.joinVoice(guild, alice, lobby);
+  const occupied = await ask(both);
+  const onlyStatus = await ask(["status"]);
+  await setStatus(null);
+  const cleared = await ask(["status"]);
+  mock.joinVoice(guild, alice, null);
+  const left = await ask(both);
+
+  // Assert
+  expect(before).toEqual({ id: lobby.id });
+  expect(empty).toEqual({ id: lobby.id, status: "raid night" });
+  expect(occupied).toEqual({
+    id: lobby.id,
+    status: "raid night",
+    voice_start_time: expect.any(Number),
+  });
+  expect(onlyStatus).toEqual({ id: lobby.id, status: "raid night" });
+  expect(cleared).toEqual({ id: lobby.id, status: "" });
+  expect(left).toEqual({
+    id: lobby.id,
+    status: null,
+    voice_start_time: null,
+  });
+  mock.assertNoUnhandledRequests();
+});
+
+it("sends a voice channel's status with the channel, once it has had one", async () => {
+  // Arrange
+  const { lobby } = world();
+  mock.grantBot(
+    Permission.SetVoiceChannelStatus |
+      Permission.Connect |
+      Permission.ManageChannels,
+  );
+  await login();
+  const updates: unknown[] = [];
+  client.on(Events.Raw, (packet: { t?: string; d: { status?: string } }) => {
+    if (packet.t === "CHANNEL_UPDATE") updates.push(packet.d.status);
+  });
+  const rename = (name: string) =>
+    client.rest.patch(Routes.channel(lobby.id), { body: { name } });
+
+  // Act
+  await rename("Quiet");
+  await client.rest.put(Routes.channelVoiceStatus(lobby.id), {
+    body: { status: "raid night" },
+  });
+  const renamed = await rename("Raids");
+  await mock.waitForIdle();
+  await client.destroy();
+  client = new Client({
+    intents: [GatewayIntentBits.Guilds],
+    ...mock.clientOptions,
+  });
+  const joined = new Promise<{ channels: { id: string }[] }>((resolve) => {
+    client.on(Events.Raw, (packet: { t?: string; d: never }) => {
+      if (packet.t === "GUILD_CREATE") resolve(packet.d);
+    });
+  });
+  await client.login(mock.token);
+
+  // Assert
+  expect(updates).toEqual([undefined, "raid night"]);
+  expect(renamed).not.toHaveProperty("status");
+  expect(
+    (await joined).channels.find(({ id }) => id === lobby.id),
+  ).toMatchObject({ status: "raid night" });
+});
+
+it("ends a voice channel's session when the last one in it is kicked", async () => {
+  // Arrange
+  const { guild, lobby, alice } = world();
+  mock.grantBot(Permission.KickMembers);
+  await login();
+  mock.joinVoice(guild, alice, lobby);
+  const ended = new Promise((resolve) => {
+    client.on(
+      Events.Raw,
+      (packet: { t?: string; d: { voice_start_time?: number | null } }) => {
+        if (
+          packet.t === "VOICE_CHANNEL_START_TIME_UPDATE" &&
+          !packet.d.voice_start_time
+        )
+          resolve(packet.d);
+      },
+    );
+  });
+
+  // Act
+  await client.guilds.cache.get(guild.id)!.members.kick(alice.id);
+
+  // Assert
+  expect(await ended).toEqual({
+    id: lobby.id,
+    guild_id: guild.id,
+    voice_start_time: null,
+  });
+});
+
+it("refuses a voice status that is too long or for a text channel", async () => {
+  // Arrange
+  const { guild, lobby } = world();
+  const text = mock.createTextChannel(guild, "text");
+  mock.grantBot(Permission.SetVoiceChannelStatus | Permission.ManageChannels);
+  await login();
+  const setStatus = (channelId: string, status: string) =>
+    client.rest.put(Routes.channelVoiceStatus(channelId), { body: { status } });
+
+  // Act
+  const long = setStatus(lobby.id, "x".repeat(501));
+  const elsewhere = setStatus(text.id, "raid night");
+
+  // Assert
+  await expect(long).rejects.toThrow("Must be 500 or fewer in length.");
+  await expect(elsewhere).rejects.toMatchObject({ code: 50024 });
 });

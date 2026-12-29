@@ -8,7 +8,7 @@ import {
   type VoiceSendPayload,
 } from "discord-api-types/voice/v8";
 import { WebSocketServer, type WebSocket } from "ws";
-import { selfSignedCertificate, trustCertificate } from "./certificate.js";
+import { trustedCertificate } from "./certificate.js";
 
 // The voice server a bot's voice connection (@discordjs/voice) talks to. Source: Discord's docs,
 // topics/voice-connections: Hello (op 8, with `v`), Identify (op 0) answered by Ready (op 2: ssrc,
@@ -39,6 +39,8 @@ export interface VoiceSession {
   token: string;
   ssrc: number;
   socket?: WebSocket;
+  /** The connection this session had closed, or was refused: joining again gets a new session. */
+  dropped?: boolean;
   mode?: string;
   secretKey?: Buffer;
   /** RTP packets that carried sound, not silence. */
@@ -49,12 +51,11 @@ export class VoiceServer extends EventEmitter<{ sound: [VoiceSession] }> {
   private https?: Server;
   private wss?: WebSocketServer;
   private udp?: Socket;
-  private untrust?: () => void;
   private starting?: Promise<string>;
   /** Sessions by guild id: a bot has one voice connection per guild. */
   readonly sessions = new Map<string, VoiceSession>();
-  /** The last close that refused the bot, by guild id, as "code reason". */
-  readonly refusals = new Map<string, string>();
+  /** Where the bot last got no voice connection and why, by guild id: "the voice server closed it with 4017…". */
+  readonly refusals = new Map<string, { channelId?: string; why: string }>();
   constructor(private recordGap: (what: string) => void) {
     super();
   }
@@ -66,9 +67,7 @@ export class VoiceServer extends EventEmitter<{ sound: [VoiceSession] }> {
   }
 
   private async start() {
-    const { cert, key } = selfSignedCertificate();
-    this.untrust = trustCertificate(cert);
-    this.https = createServer({ cert, key });
+    this.https = createServer(trustedCertificate());
     this.wss = new WebSocketServer({ server: this.https });
     this.wss.on("connection", (socket) => this.onConnection(socket));
     this.udp = createSocket("udp4");
@@ -106,10 +105,16 @@ export class VoiceServer extends EventEmitter<{ sound: [VoiceSession] }> {
     return session;
   }
 
-  /** Ends the bot's session in `guildId`: 4014 "Disconnected", which @discordjs/voice doesn't retry. */
-  end(guildId: string) {
-    this.sessions.get(guildId)?.socket?.close(4014, "Disconnected");
+  /**
+   * Ends the bot's session in `guildId`, with the closes the test guild gave (2026-12-29): 4014 when
+   * others stay in the call, 4022 when the bot was the last in it (sometimes a bare 1006 instead,
+   * which isn't modelled). @discordjs/voice doesn't retry a 4014, but joins again after a 4022.
+   */
+  end(guildId: string, { alone }: { alone: boolean }) {
+    const socket = this.sessions.get(guildId)?.socket;
     this.sessions.delete(guildId);
+    if (alone) socket?.close(4022, "Disconnected: Call terminated.");
+    else socket?.close(4014, "Disconnected.");
   }
 
   private onConnection(socket: WebSocket) {
@@ -122,7 +127,14 @@ export class VoiceServer extends EventEmitter<{ sound: [VoiceSession] }> {
       code: number,
       reason: string,
     ) => {
-      if (guildId) this.refusals.set(guildId, `${code} ${reason}`);
+      if (guildId) {
+        const refused = this.sessions.get(guildId);
+        this.refusals.set(guildId, {
+          channelId: refused?.channelId,
+          why: `the voice server closed the bot's connection with ${code} ${reason}`,
+        });
+        if (refused) refused.dropped = true;
+      }
       socket.close(code, reason);
     };
     send(VoiceOpcodes.Hello, { heartbeat_interval: 13_750, v: 8 }, false);
@@ -152,8 +164,9 @@ export class VoiceServer extends EventEmitter<{ sound: [VoiceSession] }> {
           return refuse(d?.server_id, 4017, "E2EE/DAVE protocol required");
         session = found;
         this.refusals.delete(found.guildId);
-        session.socket?.close(4014, "Disconnected");
+        session.socket?.close(4014, "Disconnected.");
         session.socket = socket;
+        session.dropped = false;
         const { port } = this.udp!.address();
         return send(VoiceOpcodes.Ready, {
           ssrc: session.ssrc,
@@ -185,7 +198,9 @@ export class VoiceServer extends EventEmitter<{ sound: [VoiceSession] }> {
       }
     });
     socket.on("close", () => {
-      if (session?.socket === socket) session.socket = undefined;
+      if (session?.socket !== socket) return;
+      session.socket = undefined;
+      session.dropped = true;
     });
   }
 
@@ -214,12 +229,12 @@ export class VoiceServer extends EventEmitter<{ sound: [VoiceSession] }> {
   }
 
   close() {
-    for (const guildId of [...this.sessions.keys()]) this.end(guildId);
+    for (const guildId of [...this.sessions.keys()])
+      this.end(guildId, { alone: false });
     this.wss?.close();
     this.https?.closeAllConnections();
     this.https?.close();
     this.udp?.close();
-    this.untrust?.();
   }
 }
 

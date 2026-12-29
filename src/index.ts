@@ -1314,15 +1314,16 @@ class Discord {
     const refused = server.refusals.get(
       "guild_id" in record ? (record.guild_id ?? "") : "",
     );
-    const where = refused
-      ? `the voice server closed the bot's connection with ${refused}`
-      : !session
-        ? "the bot has no voice connection in that server"
-        : session.channelId !== channel.id
-          ? `the bot is in ${this.mock.state.requireChannel(session.channelId).name}`
-          : !session.secretKey
-            ? "the bot's voice connection never got ready"
-            : "the bot is connected there but sent no sound";
+    const where =
+      refused?.channelId === channel.id
+        ? refused.why
+        : !session
+          ? "the bot has no voice connection in that server"
+          : session.channelId !== channel.id
+            ? `the bot is in ${this.mock.state.requireChannel(session.channelId).name}`
+            : !session.secretKey
+              ? "the bot's voice connection never got ready"
+              : "the bot is connected there but sent no sound";
     throw new Error(
       `discordjs-test-kit: didn't hear the bot in ${channel.name} within ${FIND_TIMEOUT_MS / 1000}s: ${where}`,
     );

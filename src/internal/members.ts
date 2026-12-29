@@ -35,7 +35,7 @@ import {
 } from "./roles.js";
 import { snowflake } from "./snowflake.js";
 import type { GuildRecord } from "./state.js";
-import { setVoiceState, voiceStateOf } from "./voice.js";
+import { sendVoiceServer, setVoiceState, voiceStateOf } from "./voice.js";
 
 // Guild member, ban and role Routes. Sources: discord-api-docs resources/guild (Get/Modify Guild
 // Member, Add/Remove Guild Member Role, Remove Guild Member, Create/Remove/Get Guild Ban, Get Guild
@@ -229,8 +229,9 @@ export function registerMemberRoutes(
 
       // Voice: mute needs MUTE_MEMBERS, deaf DEAFEN_MEMBERS, channel_id MOVE_MEMBERS plus CONNECT
       // to the target (null disconnects). Each "will throw a 400 error if the user is not in a
-      // voice channel"; 40032 "Target user is not connected to voice" is the code table's
-      // (pairing inferred, not checked), as is checking permissions first.
+      // voice channel": the test guild gave 40032, before looking at the channel, and 10003 for an
+      // unknown channel and 50024 for a text one, all as 400 (2026-12-29). Checking permissions
+      // first is inferred.
       const voiceFields = {
         mute: Permission.MuteMembers,
         deaf: Permission.DeafenMembers,
@@ -241,29 +242,32 @@ export function registerMemberRoutes(
       );
       if (voiceChange.some(([, needed]) => !botHas(guild, needed)))
         return respond.missingPermissions();
+      if (voiceChange.length > 0 && !voiceStateOf(mock, guild, userId))
+        return respond.error(
+          400,
+          40032,
+          "Target user is not connected to voice.",
+        );
       const target = body.channel_id as string | null | undefined;
       if (target) {
         const channel = state.channels.get(target);
+        if (!channel) return respond.error(400, 10003, "Unknown Channel");
+        if (!("guild_id" in channel) || channel.guild_id !== guild.id)
+          return rest.gap("moving a member to another guild's channel");
         if (
-          !channel ||
-          !("guild_id" in channel) ||
-          channel.guild_id !== guild.id ||
-          channel.type !== ChannelType.GuildVoice
+          channel.type !== ChannelType.GuildVoice &&
+          channel.type !== ChannelType.GuildStageVoice
         )
-          return rest.gap(
-            "moving a member to a channel that isn't a voice channel in the guild",
+          return respond.error(
+            400,
+            50024,
+            "Cannot execute action on this channel type",
           );
         const denied = mock.checkBotPerms(channel, Permission.Connect, {
           unconnected: true,
         });
         if (denied) return denied;
       }
-      if (voiceChange.length > 0 && !voiceStateOf(mock, guild, userId))
-        return respond.error(
-          400,
-          40032,
-          "Target user is not connected to voice",
-        );
 
       const memberChanges = (
         ["nick", "communication_disabled_until", "mute", "deaf"] as const
@@ -291,12 +295,20 @@ export function registerMemberRoutes(
       if ("communication_disabled_until" in body)
         member.communication_disabled_until =
           (body.communication_disabled_until as string | null) ?? null;
-      if (voiceChange.length > 0)
+      // Moving someone where they already are answers 200 and tells nobody (test guild, 2026-12-29).
+      const moves =
+        target !== undefined &&
+        target !== voiceStateOf(mock, guild, userId)?.channel_id;
+      if (moves || "mute" in body || "deaf" in body)
         setVoiceState(mock, guild, userId, {
           channelId: target,
           mute: body.mute as boolean | undefined,
           deaf: body.deaf as boolean | undefined,
         });
+      if (moves && self && target)
+        void sendVoiceServer(mock, guild).catch((error: Error) =>
+          mock.rest.gap(error.message),
+        );
       // A move or disconnect is MEMBER_MOVE or MEMBER_DISCONNECT, which merge; not recorded yet.
       if (memberChanges.length > 0)
         recordAudit(mock, guild, {
@@ -314,8 +326,12 @@ export function registerMemberRoutes(
           changes: roleChanges,
           reason,
         });
-      mock.announceMember(guild, member);
-      return respond.json(member);
+      // The test guild sent no GUILD_MEMBER_UPDATE for a new bio, nor for a move or a mute, which
+      // VOICE_STATE_UPDATE tells (2026-12-29); deaf like mute is inferred.
+      const silent = ["bio", ...Object.keys(voiceFields)];
+      if (Object.keys(body).some((key) => !silent.includes(key)))
+        mock.announceMember(guild, member);
+      return respond.json(own ? ownMember(guild) : member);
     }),
   );
 

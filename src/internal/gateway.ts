@@ -15,7 +15,7 @@ import {
   type GatewayVoiceStateUpdateData,
 } from "discord-api-types/v10";
 import { WebSocketServer, type WebSocket } from "ws";
-import { gatewayShows, hidden, reachesThread, sees } from "./access.js";
+import { gatewayShows, overGateway, reachesThread, sees } from "./access.js";
 import {
   guildCreatePayload,
   onlinePresences,
@@ -224,6 +224,12 @@ export class Gateway {
         case GatewayOpcodes.RequestSoundboardSounds:
           if (session) this.requestSoundboardSounds(session, d);
           return;
+        case GatewayOpcodes.RequestChannelInfo:
+          // The test guild closed the connection when `fields` was missing (2026-12-29).
+          if (!Array.isArray(d.fields))
+            socket.close(4002, "Error while decoding payload.");
+          else if (session) this.requestChannelInfo(session, d);
+          return;
         // topics/voice-connections#retrieving-voice-server-information: the bot joins, moves or
         // leaves voice; Discord answers with VOICE_STATE_UPDATE and VOICE_SERVER_UPDATE.
         case GatewayOpcodes.VoiceStateUpdate:
@@ -315,6 +321,35 @@ export class Gateway {
     }
   }
 
+  /**
+   * Op 43, answered with CHANNEL_INFO (events/gateway-events#request-channel-info). On the test guild
+   * (2026-12-29) every kind of channel is listed, without needing GUILDS; a field is left out until
+   * the channel first had one, a field Discord doesn't know is ignored, and an unknown guild gets no
+   * answer. That channels the bot can't view are left out is inferred, not checked.
+   */
+  private requestChannelInfo(
+    session: Session,
+    d: { guild_id: string; fields: string[] },
+  ) {
+    const guild = this.state.guilds.get(d.guild_id);
+    if (!guild || !this.hears(guild.id)) return;
+    this.send(session, GatewayDispatchEvents.ChannelInfo, {
+      guild_id: guild.id,
+      channels: guild.channelIds
+        .filter((id) =>
+          sees(this.state, this.state.bot.id, this.state.channels.get(id)!),
+        )
+        .map((id) => ({
+          ...Object.fromEntries(
+            Object.entries(this.state.voiceSessions.get(id) ?? {}).filter(
+              ([field]) => d.fields.includes(field),
+            ),
+          ),
+          id,
+        })),
+    });
+  }
+
   private requestSoundboardSounds(
     session: Session,
     d: { guild_ids: string[] },
@@ -385,10 +420,8 @@ export class Gateway {
     switch (t) {
       case GatewayDispatchEvents.ChannelCreate:
       case GatewayDispatchEvents.ChannelUpdate:
-      case GatewayDispatchEvents.ChannelDelete: {
-        const channel = d as APIChannel;
-        return gatewayShows(state, channel) ? channel : hidden(channel);
-      }
+      case GatewayDispatchEvents.ChannelDelete:
+        return overGateway(state, d as APIChannel);
       case GatewayDispatchEvents.ThreadCreate:
       case GatewayDispatchEvents.ThreadUpdate:
       case GatewayDispatchEvents.ThreadDelete: {
