@@ -1,10 +1,12 @@
 import { once } from "node:events";
 import {
+  ApplicationCommandType,
   ChannelType,
   Client,
   Events,
   GatewayIntentBits,
   PermissionFlagsBits,
+  Routes,
   SlashCommandBuilder,
 } from "discord.js";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -239,4 +241,101 @@ it("fetches one guild command by id", async () => {
 
   // Assert
   expect(command.guildId).toBe(guild.id);
+});
+
+it("refuses a command Discord would, whether the bot makes it, edits it or sends the whole list", async () => {
+  const { guild } = await start();
+  const commands = client.application!.commands;
+  const ping = { name: "ping", description: "Pings" };
+  const created = await commands.create(ping, guild.id);
+
+  const made = commands.create({ ...ping, name: "Ping Pong" }, guild.id);
+  const edited = commands.edit(created.id, { description: "" }, guild.id);
+  const listed = commands.set([ping, ping], guild.id);
+
+  await expect(made).rejects.toThrow("name[STRING_TYPE_REGEX]");
+  await expect(edited).rejects.toThrow("description[BASE_TYPE_REQUIRED]");
+  await expect(listed).rejects.toThrow("APPLICATION_COMMANDS_DUPLICATE_NAME");
+  expect((await commands.fetch({ guildId: guild.id })).size).toBe(1);
+});
+
+it("takes 15 user commands and no more", async () => {
+  const { guild } = await start();
+  const commands = client.application!.commands;
+  const menus = Array.from({ length: 16 }, (_, i) => ({
+    type: ApplicationCommandType.User as const,
+    name: `Menu ${i}`,
+  }));
+
+  await commands.set(menus.slice(0, 15), guild.id);
+
+  await expect(commands.create(menus[15]!, guild.id)).rejects.toMatchObject({
+    code: 30032,
+  });
+});
+
+it("refuses to rename a command onto another", async () => {
+  const { guild } = await start();
+  const commands = client.application!.commands;
+  await commands.create({ name: "ping", description: "d" }, guild.id);
+  const pong = await commands.create(
+    { name: "pong", description: "d" },
+    guild.id,
+  );
+
+  const renamed = commands.edit(pong.id, { name: "ping" }, guild.id);
+
+  await expect(renamed).rejects.toMatchObject({ code: 40041 });
+});
+
+it("reads the choices of a number option as numbers, though the bot sent text", async () => {
+  const { guild } = await start();
+  const route = Routes.applicationGuildCommands(
+    client.application!.id,
+    guild.id,
+  );
+  const choice = (type: number, value: unknown) => ({
+    type,
+    name: `option${type}`,
+    description: "d",
+    choices: [{ name: "a", value }],
+  });
+
+  await client.rest.put(route, {
+    body: [
+      {
+        name: "roll",
+        description: "d",
+        options: [choice(4, "7"), choice(10, "1.5")],
+      },
+    ],
+  });
+
+  const [command] = [
+    ...(
+      await client.application!.commands.fetch({ guildId: guild.id })
+    ).values(),
+  ];
+  expect(command!.options).toMatchObject([
+    { choices: [{ value: 7 }] },
+    { choices: [{ value: 1.5 }] },
+  ]);
+});
+
+it("takes an Entry Point command, with its description, for the whole app and not for a server", async () => {
+  const { guild } = await start();
+  const { commands } = client.application!;
+  const launch = {
+    name: "launch",
+    description: "Launch the game",
+    type: ApplicationCommandType.PrimaryEntryPoint as const,
+    handler: 2,
+  };
+
+  const created = await commands.create(launch);
+
+  expect(created.description).toBe("Launch the game");
+  await expect(commands.create(launch, guild.id)).rejects.toMatchObject({
+    code: 50222,
+  });
 });

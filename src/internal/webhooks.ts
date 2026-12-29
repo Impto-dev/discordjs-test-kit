@@ -9,7 +9,7 @@ import {
 } from "discord-api-types/v10";
 import { copiesOf } from "./attachments.js";
 import { pictureFrom } from "./images.js";
-import { threadNameError } from "./limits.js";
+import { threadNameError, lengthOf } from "./limits.js";
 import { messageEdit, newMessage } from "./message-body.js";
 import type { DiscordMock } from "./mock.js";
 import { computePermissions, Permission } from "./payloads.js";
@@ -31,8 +31,8 @@ const invalidName = () =>
 /** "Does not contain the substrings clyde or discord (case-insensitive)", 1 to 80 characters. */
 const nameError = (name: unknown) =>
   typeof name !== "string" ||
-  name.length < 1 ||
-  name.length > 80 ||
+  lengthOf(name) < 1 ||
+  lengthOf(name) > 80 ||
   /clyde|discord/i.test(name);
 
 export function registerWebhookRoutes(

@@ -282,3 +282,27 @@ it("removes the bot's own reaction and announces it", async () => {
   // Assert
   expect((await removed)[1].id).toBe(client.user!.id);
 });
+
+it("pages through pins by date, and refuses anything else", async () => {
+  const { general, channel } = await start(
+    Permission.SendMessages |
+      Permission.ReadMessageHistory |
+      Permission.PinMessages,
+  );
+  await (await channel.send("keep")).pin();
+
+  const later = await channel.messages.fetchPins({
+    before: new Date(Date.now() + 60_000),
+  });
+  const earlier = await channel.messages.fetchPins({
+    before: new Date(Date.now() - 60_000),
+  });
+
+  expect(later.items.map(({ message }) => message.content)).toEqual(["keep"]);
+  expect(earlier.items).toEqual([]);
+  await expect(
+    client.rest.get(Routes.channelMessagesPins(general.id), {
+      query: new URLSearchParams({ before: general.id }),
+    }),
+  ).rejects.toThrow("before[DATE_TIME_TYPE_PARSE]");
+});

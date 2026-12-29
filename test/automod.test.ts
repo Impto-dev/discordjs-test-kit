@@ -2,6 +2,7 @@ import { once } from "node:events";
 import {
   AutoModerationActionType,
   AutoModerationRuleEventType,
+  AutoModerationRuleKeywordPresetType,
   AutoModerationRuleTriggerType,
   Client,
   Events,
@@ -320,4 +321,89 @@ it("fills a keyword rule's metadata lists, and echoes a null custom message only
     createdAction: { custom_message: null },
     fetchedAction: {},
   });
+});
+
+it("keeps a preset rule and a spam rule, one of each", async () => {
+  // Arrange
+  const rules = await loginForRules();
+  const preset = {
+    name: "Words",
+    eventType: AutoModerationRuleEventType.MessageSend,
+    triggerType: AutoModerationRuleTriggerType.KeywordPreset,
+    triggerMetadata: { presets: [AutoModerationRuleKeywordPresetType.Slurs] },
+    actions: [{ type: AutoModerationActionType.BlockMessage }],
+  };
+  const spam = {
+    ...preset,
+    triggerType: AutoModerationRuleTriggerType.Spam,
+    triggerMetadata: {},
+  };
+
+  // Act
+  const words = await rules.create(preset);
+  await rules.create(spam);
+
+  // Assert
+  expect(words.triggerMetadata).toMatchObject({
+    presets: [AutoModerationRuleKeywordPresetType.Slurs],
+    allowList: [],
+  });
+  await expect(rules.create(preset)).rejects.toMatchObject({
+    rawError: {
+      errors: {
+        _errors: [
+          {
+            code: "AUTO_MODERATION_MAX_RULES_OF_TYPE_EXCEEDED",
+            message: "Maximum number of rules with trigger type 4 is 1",
+          },
+        ],
+      },
+    },
+  });
+  expect((await rules.fetch()).size).toBe(2);
+});
+
+it("refuses what Discord does in a rule", async () => {
+  const rules = await loginForRules();
+  const rule = (x: object) => rules.create({ ...keywordRule, ...x });
+
+  await expect(rule({ actions: [] })).rejects.toThrow(
+    "actions[BASE_TYPE_BAD_LENGTH]",
+  );
+  await expect(
+    rule({ triggerMetadata: { regexPatterns: ["(?=a)b"] } }),
+  ).rejects.toThrow("AUTO_MODERATION_REGEX_SYNTAX");
+  await expect(
+    rule({
+      triggerType: AutoModerationRuleTriggerType.MentionSpam,
+      triggerMetadata: { mentionTotalLimit: 60 },
+    }),
+  ).rejects.toThrow("trigger_metadata.mention_total_limit[NUMBER_TYPE_MAX]");
+  await expect(
+    rule({
+      triggerType: AutoModerationRuleTriggerType.Spam,
+      actions: [
+        {
+          type: AutoModerationActionType.Timeout,
+          metadata: { durationSeconds: 60 },
+        },
+      ],
+    }),
+  ).rejects.toThrow(/AUTO_MODERATION_ACTION_TYPE_DISALLOWED|Permissions/);
+});
+
+it("takes a regex with an escaped backslash before a digit, and none with a backreference", async () => {
+  const rules = await loginForRules();
+  const rule = (pattern: string) =>
+    rules.create({
+      ...keywordRule,
+      triggerMetadata: { regexPatterns: [pattern] },
+    });
+
+  const path = await rule(String.raw`C:\\1`);
+
+  expect(path.triggerMetadata.regexPatterns).toEqual([String.raw`C:\\1`]);
+  await expect(rule(String.raw`(a)\1`)).rejects.toThrow(
+    "AUTO_MODERATION_REGEX_SYNTAX",
+  );
 });

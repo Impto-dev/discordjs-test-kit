@@ -1,0 +1,765 @@
+{
+  "cmd.upper": [
+    "0.name APPLICATION_COMMAND_INVALID_NAME: Command name is invalid"
+  ],
+  "cmd.spaces": [
+    "0.name STRING_TYPE_REGEX: String value did not match validation regex."
+  ],
+  "msg.selNoOptions": [
+    "components.0.components.0.options BASE_TYPE_BAD_LENGTH: Must be between 1 and 25 in length."
+  ],
+  "msg.selOptionsMissing": [
+    "components.0.components.0.options BASE_TYPE_REQUIRED: This field is required"
+  ],
+  "msg.sel26": [
+    "components.0.components.0.options BASE_TYPE_BAD_LENGTH: Must be between 1 and 25 in length."
+  ],
+  "msg.selMaxOverOptions": [
+    "components.0.components.0.options BASE_TYPE_MIN_LENGTH: Must be 5 or more in length."
+  ],
+  "msg.selMinOverMax": [
+    "components.0.components.0.min_values NUMBER_TYPE_MAX: Int value should be less than or equal to 1."
+  ],
+  "msg.selMin26": [
+    "components.0.components.0.min_values NUMBER_TYPE_MAX: int value should be less than or equal to 25."
+  ],
+  "msg.selMax0": [
+    "components.0.components.0.max_values NUMBER_TYPE_MIN: int value should be greater than or equal to 1."
+  ],
+  "msg.selMinOverOptions": [
+    "components.0.components.0.options BASE_TYPE_MIN_LENGTH: Must be 3 or more in length."
+  ],
+  "msg.selDupValues": [
+    "components.0.components.0.options.1 COMPONENT_OPTION_VALUE_DUPLICATED: The specified option value is already used"
+  ],
+  "msg.selTwoDefaults": [
+    "components.0.components.0.options COMPONENT_TOO_MANY_DEFAULT_VALUES: The specified number of default values exceeds the specified maximum values"
+  ],
+  "msg.selLabelEmpty": [
+    "components.0.components.0.options.0.label BASE_TYPE_BAD_LENGTH: Must be between 1 and 100 in length."
+  ],
+  "msg.selValueEmpty": [
+    "components.0.components.0.options.0.value BASE_TYPE_BAD_LENGTH: Must be between 1 and 100 in length."
+  ],
+  "msg.selLabel101": [
+    "components.0.components.0.options.0.label BASE_TYPE_BAD_LENGTH: Must be between 1 and 100 in length."
+  ],
+  "msg.selValue101": [
+    "components.0.components.0.options.0.value BASE_TYPE_BAD_LENGTH: Must be between 1 and 100 in length."
+  ],
+  "msg.selDesc101": [
+    "components.0.components.0.options.0.description BASE_TYPE_MAX_LENGTH: Must be 100 or fewer in length."
+  ],
+  "msg.selDescEmpty": [],
+  "msg.selPlaceholder151": [
+    "components.0.components.0.placeholder BASE_TYPE_MAX_LENGTH: Must be 150 or fewer in length."
+  ],
+  "msg.selEmojiBad": [
+    "components.0.components.0.options.0.emoji.name COMPONENT_INVALID_EMOJI: Invalid emoji"
+  ],
+  "msg.selEmojiUnicode": [],
+  "msg.selNoId": [
+    "components.0.components.0.custom_id BASE_TYPE_REQUIRED: This field is required"
+  ],
+  "msg.selIdEmpty": [
+    "components.0.components.0.custom_id BASE_TYPE_BAD_LENGTH: Must be between 1 and 100 in length."
+  ],
+  "msg.selRequired": [],
+  "msg.twoSelects": [
+    "components.0.components.1 COMPONENT_LAYOUT_WIDTH_EXCEEDED: The specified component exceeds the maximum width"
+  ],
+  "msg.selAndButton": [
+    "components.0.components.1 COMPONENT_LAYOUT_WIDTH_EXCEEDED: The specified component exceeds the maximum width"
+  ],
+  "msg.dupIds": [
+    "components.0.components.1.custom_id COMPONENT_CUSTOM_ID_DUPLICATED: Component custom id cannot be duplicated"
+  ],
+  "msg.dupIdsAcrossRows": [
+    "components.1.components.0.custom_id COMPONENT_CUSTOM_ID_DUPLICATED: Component custom id cannot be duplicated"
+  ],
+  "msg.btnNoLabel": [
+    "components.0.components.0.label BASE_TYPE_REQUIRED: This field is required"
+  ],
+  "msg.btnLabelEmpty": [
+    "components.0.components.0.label BASE_TYPE_REQUIRED: This field is required"
+  ],
+  "msg.btnLabelEmptyEmoji": [],
+  "msg.btnLabelBlank": [
+    "components.0.components.0.label BASE_TYPE_REQUIRED: This field is required"
+  ],
+  "msg.btnLabel81": [
+    "components.0.components.0.label BASE_TYPE_MAX_LENGTH: Must be 80 or fewer in length."
+  ],
+  "msg.btnNoId": [
+    "components.0.components.0.custom_id COMPONENT_CUSTOM_ID_REQUIRED: A custom id is required"
+  ],
+  "msg.btnIdEmpty": [
+    "components.0.components.0.custom_id BASE_TYPE_BAD_LENGTH: Must be between 1 and 100 in length."
+  ],
+  "msg.btnId101": [
+    "components.0.components.0.custom_id BASE_TYPE_BAD_LENGTH: Must be between 1 and 100 in length."
+  ],
+  "cmd.name33": [
+    "0.name BASE_TYPE_BAD_LENGTH: Must be between 1 and 32 in length."
+  ],
+  "msg.btnLinkNoUrl": [
+    "components.0.components.0.url COMPONENT_URL_REQUIRED: A url is required"
+  ],
+  "msg.btnLinkId": [
+    "components.0.components.0.url URL_TYPE_INVALID_URL: Not a well formed URL."
+  ],
+  "msg.btnLinkBad": [
+    "components.0.components.0.url URL_TYPE_INVALID_SCHEME: Scheme \"nope\" is not supported. Scheme must be one of ('http', 'https', 'discord').",
+    "components.0.components.0.url URL_TYPE_INVALID_URL: Not a well formed URL."
+  ],
+  "msg.btnLinkFtp": [
+    "components.0.components.0.url URL_TYPE_INVALID_SCHEME: Scheme \"ftp\" is not supported. Scheme must be one of ('http', 'https', 'discord').",
+    "components.0.components.0.url URL_TYPE_INVALID_URL: Not a well formed URL."
+  ],
+  "msg.btnLinkEmpty": [
+    "components.0.components.0.url COMPONENT_URL_REQUIRED: A url is required"
+  ],
+  "msg.btnLinkDiscord": [],
+  "msg.btnLink513": [
+    "components.0.components.0.url BASE_TYPE_MAX_LENGTH: Must be 512 or fewer in length.",
+    "components.0.components.0.url URL_TYPE_INVALID_URL: Not a well formed URL."
+  ],
+  "msg.btnUrlOnPrimary": [
+    "components.0.components.0.url URL_TYPE_INVALID_URL: Not a well formed URL."
+  ],
+  "msg.btnStyle9": [
+    "components.0.components.0.style ENUM_TYPE_COERCE: Value \"9\" is not a valid enum value."
+  ],
+  "msg.btnNoStyle": [
+    "components.0.components.0.style BASE_TYPE_REQUIRED: This field is required"
+  ],
+  "msg.btnEmojiBad": [
+    "components.0.components.0.emoji.name COMPONENT_INVALID_EMOJI: Invalid emoji"
+  ],
+  "msg.btnEmojiUnknownId": [
+    "components.0.components.0.emoji.id COMPONENT_INVALID_EMOJI: Invalid emoji"
+  ],
+  "msg.btnPremium": [
+    "components.0.components.0.sku_id BUTTON_COMPONENT_INVALID_SKU_UNAVAILABLE: The SKU does not exist or is unpublished"
+  ],
+  "msg.btnEmojiOnly": [],
+  "msg.rowEmpty": [
+    "components.0.components BASE_TYPE_BAD_LENGTH: Must be between 1 and 5 in length."
+  ],
+  "msg.row6": [
+    "components.0.components BASE_TYPE_BAD_LENGTH: Must be between 1 and 5 in length."
+  ],
+  "msg.rows6": [
+    "components BASE_TYPE_MAX_LENGTH: Must be 5 or fewer in length."
+  ],
+  "msg.rowNested": [
+    "components.0.components.0 UNION_TYPE_CHOICES: Value of field \"type\" must be one of (2, 3, 5, 6, 7, 8, 25)."
+  ],
+  "msg.textInput": [
+    "components.0.components.0 UNION_TYPE_CHOICES: Value of field \"type\" must be one of (2, 3, 5, 6, 7, 8, 25)."
+  ],
+  "msg.unknownType": [
+    "components.0.components.0 UNION_TYPE_CHOICES: Value of field \"type\" must be one of (2, 3, 5, 6, 7, 8, 25)."
+  ],
+  "msg.bareButton": [
+    "components.0 UNION_TYPE_CHOICES: Value of field \"type\" must be one of (1, 9, 10, 12, 13, 14, 17, 24, 29)."
+  ],
+  "msg.userSelDefaults": [
+    "components.0.components.0.default_values.0.type BASE_TYPE_CHOICES: Value must be one of ('user',)."
+  ],
+  "msg.chanSelTypes": [
+    "components.0.components.0.channel_types.0 ENUM_TYPE_COERCE: Value \"99\" is not a valid enum value."
+  ],
+  "msg.userSelMax26": [
+    "components.0.components.0.max_values NUMBER_TYPE_MAX: int value should be less than or equal to 25."
+  ],
+  "msg.fieldNameEmpty": [],
+  "msg.fieldValueEmpty": [],
+  "msg.fieldBlank": [],
+  "msg.fieldZwsp": [],
+  "msg.fieldValueNumber": [],
+  "msg.fieldMissing": [
+    "embeds.0.fields.0.value BASE_TYPE_REQUIRED: This field is required"
+  ],
+  "cmd.nameEmpty": [
+    "0.name BASE_TYPE_BAD_LENGTH: Must be between 1 and 32 in length."
+  ],
+  "msg.fieldsOnlyEmpty": [],
+  "msg.footerEmpty": [],
+  "msg.footerIconOnly": [
+    "embeds.0.footer.icon_url URL_TYPE_INVALID_URL: Not a well formed URL."
+  ],
+  "msg.authorEmpty": [],
+  "msg.authorIconOnly": [
+    "embeds.0.author.icon_url URL_TYPE_INVALID_URL: Not a well formed URL."
+  ],
+  "msg.footerIconBad": [
+    "embeds.0.footer.icon_url URL_TYPE_INVALID_URL: Not a well formed URL."
+  ],
+  "msg.authorUrlBad": [
+    "embeds.0.author.url URL_TYPE_INVALID_SCHEME: Scheme \"nope\" is not supported. Scheme must be one of ('http', 'https').",
+    "embeds.0.author.url URL_TYPE_INVALID_URL: Not a well formed URL."
+  ],
+  "msg.authorIconBad": [
+    "embeds.0.author.icon_url URL_TYPE_INVALID_URL: Not a well formed URL."
+  ],
+  "msg.thumbBad": [
+    "embeds.0.thumbnail.url URL_TYPE_INVALID_URL: Not a well formed URL."
+  ],
+  "msg.thumbEmpty": [],
+  "msg.imageEmpty": [],
+  "msg.titleBlank": [
+    "embeds.0.description BASE_TYPE_REQUIRED: This field is required"
+  ],
+  "msg.descEmpty": [
+    "embeds.0.description BASE_TYPE_REQUIRED: This field is required"
+  ],
+  "msg.colorBig": [
+    "embeds.0.color NUMBER_TYPE_MAX: int value should be less than or equal to 16777215."
+  ],
+  "msg.colorNeg": [
+    "embeds.0.color NUMBER_TYPE_MIN: int value should be greater than or equal to 0."
+  ],
+  "msg.colorString": [
+    "embeds.0.color NUMBER_TYPE_COERCE: Value \"#ff0000\" is not int."
+  ],
+  "msg.timestampBad": [
+    "embeds.0.timestamp DATE_TIME_TYPE_PARSE: Could not parse yesterday. Should be ISO8601."
+  ],
+  "msg.timestampNumber": [
+    "embeds.0.timestamp DATE_TIME_TYPE_PARSE: Could not parse 1700000000000. Should be ISO8601."
+  ],
+  "msg.titleNumber": [],
+  "msg.contentNumber": [],
+  "msg.contentObject": [
+    "content STRING_TYPE_CONVERT: Could not interpret \"{'a': 1}\" as string."
+  ],
+  "msg.embedsObject": [
+    "embeds.0 MODEL_TYPE_CONVERT: Expected an object/dictionary."
+  ],
+  "msg.componentsObject": [
+    "components.0 MODEL_TYPE_CONVERT: Expected an object/dictionary.",
+    "components.1 MODEL_TYPE_CONVERT: Expected an object/dictionary."
+  ],
+  "msg.v2TextEmpty": [
+    "components.0.content BASE_TYPE_BAD_LENGTH: Must be between 1 and 4000 in length."
+  ],
+  "msg.v2Text4001": [
+    "components.0.content BASE_TYPE_BAD_LENGTH: Must be between 1 and 4000 in length."
+  ],
+  "msg.v2TextSum": [
+    "components COMPONENT_DISPLAYABLE_TEXT_SIZE_EXCEEDED: Components displayable text size exceeds maximum size of 4000"
+  ],
+  "msg.v2SectionNoAccessory": [
+    "components.0.accessory BASE_TYPE_REQUIRED: This field is required"
+  ],
+  "msg.v2Section4": [
+    "components.0.components BASE_TYPE_BAD_LENGTH: Must be between 1 and 3 in length."
+  ],
+  "msg.v2SectionEmpty": [
+    "components.0.components BASE_TYPE_BAD_LENGTH: Must be between 1 and 3 in length."
+  ],
+  "msg.v2SectionBadAccessory": [
+    "components.0.accessory UNION_TYPE_CHOICES: Value of field \"type\" must be one of (2, 11, 25)."
+  ],
+  "cmd.descEmpty": ["0.description BASE_TYPE_REQUIRED: This field is required"],
+  "msg.v2ContainerEmpty": [
+    "components.0.components BASE_TYPE_BAD_LENGTH: Must be between 1 and 40 in length."
+  ],
+  "msg.v2Nested": [
+    "components.0.components.0 UNION_TYPE_CHOICES: Value of field \"type\" must be one of (1, 9, 10, 12, 13, 14, 24, 29)."
+  ],
+  "msg.v2GalleryEmpty": [
+    "components.0.items BASE_TYPE_BAD_LENGTH: Must be between 1 and 10 in length."
+  ],
+  "msg.v2Gallery11": [
+    "components.0.items BASE_TYPE_BAD_LENGTH: Must be between 1 and 10 in length."
+  ],
+  "msg.v2BareButton": [
+    "components.0 UNION_TYPE_CHOICES: Value of field \"type\" must be one of (1, 9, 10, 12, 13, 14, 17, 24, 29)."
+  ],
+  "msg.v2BareSelect": [
+    "components.0 UNION_TYPE_CHOICES: Value of field \"type\" must be one of (1, 9, 10, 12, 13, 14, 17, 24, 29)."
+  ],
+  "msg.v2SeparatorOnly": [],
+  "msg.v2SelEmpty": [
+    "components.0.components.0.options BASE_TYPE_BAD_LENGTH: Must be between 1 and 25 in length."
+  ],
+  "msg.v2DupIds": [
+    "components.1.components.0.custom_id COMPONENT_CUSTOM_ID_DUPLICATED: Component custom id cannot be duplicated"
+  ],
+  "msg.v2ThumbBad": [
+    "components.0.accessory.media.url URL_TYPE_INVALID_URL: Not a well formed URL."
+  ],
+  "msg.v2ContainerAccentBad": [
+    "components.0.accent_color NUMBER_TYPE_MAX: int value should be less than or equal to 16777215."
+  ],
+  "msg.v2SpacingBad": [
+    "components.1.spacing ENUM_TYPE_COERCE: Value \"5\" is not a valid enum value."
+  ],
+  "msg.v2FieldId": [
+    "components.1.id COMPONENT_ID_DUPLICATED: Component id cannot be duplicated"
+  ],
+  "msg.pollNoAnswers": [
+    "poll.answers BASE_TYPE_BAD_LENGTH: Must be between 1 and 10 in length."
+  ],
+  "msg.pollEmptyQ": [
+    "poll.question.text BASE_TYPE_BAD_LENGTH: Must be between 1 and 300 in length."
+  ],
+  "msg.pollEmptyA": [
+    "poll.answers.0.poll_media.text BASE_TYPE_BAD_LENGTH: Must be between 1 and 300 in length."
+  ],
+  "msg.pollEmojiA": [
+    "poll POLL_TYPE_REQUIRES_ANSWER_TEXT: This poll type requires text for each answer"
+  ],
+  "msg.pollBadEmoji": [
+    "poll.answers.0.poll_media.emoji INVALID_EMOJI_UNICODE: Invalid emoji unicode"
+  ],
+  "msg.poll769": [
+    "poll.duration NUMBER_TYPE_MAX: int32 value should be less than or equal to 768."
+  ],
+  "msg.poll0": [
+    "poll.duration NUMBER_TYPE_MIN: int32 value should be greater than or equal to 1."
+  ],
+  "cmd.descMissing": [
+    "0.description BASE_TYPE_REQUIRED: This field is required"
+  ],
+  "cmd.desc101": [
+    "0.description BASE_TYPE_MAX_LENGTH: Must be 100 or fewer in length."
+  ],
+  "cmd.dupNames": [
+    "1 APPLICATION_COMMANDS_DUPLICATE_NAME: Application command names must be unique"
+  ],
+  "cmd.sameNameOtherType": [],
+  "cmd.menuDesc": [
+    "0.description APPLICATION_COMMAND_CONTEXT_MENU_DESCRIPTION_INVALID: Context menu commands cannot have description"
+  ],
+  "cmd.menuUpper": [],
+  "cmd.requiredAfter": [
+    "0.options.1 APPLICATION_COMMAND_OPTIONS_REQUIRED_INVALID: Required options must be placed before non-required options"
+  ],
+  "cmd.dupOptions": [
+    "0.options.1 APPLICATION_COMMAND_OPTIONS_NAME_INVALID: Option name o is already used in these options"
+  ],
+  "cmd.optUpper": [
+    "0.options.0.name APPLICATION_COMMAND_INVALID_NAME: Command name is invalid"
+  ],
+  "cmd.optDescEmpty": [
+    "0.options.0.description BASE_TYPE_BAD_LENGTH: Must be between 1 and 100 in length."
+  ],
+  "cmd.opts26": [
+    "0.options BASE_TYPE_MAX_LENGTH: Must be 25 or fewer in length."
+  ],
+  "cmd.mixSub": [
+    "0.options.1 APPLICATION_COMMAND_OPTIONS_TYPE_INVALID: Sub-command and sub-command group option types are mutually exclusive to all other types"
+  ],
+  "cmd.subNested": [
+    "0.options.0.options.0 UNION_TYPE_CHOICES: Value of field \"type\" must be one of (1,)."
+  ],
+  "cmd.groupEmpty": [],
+  "cmd.groupHoldsString": [
+    "0.options.0.options.0 UNION_TYPE_CHOICES: Value of field \"type\" must be one of (1,)."
+  ],
+  "cmd.subDup": [
+    "0.options.1 APPLICATION_COMMAND_OPTIONS_NAME_INVALID: Option name s is already used in these options"
+  ],
+  "cmd.choices26": [
+    "0.options.0.choices BASE_TYPE_MAX_LENGTH: Must be 25 or fewer in length."
+  ],
+  "cmd.choiceDup": [],
+  "cmd.choiceDupValue": [],
+  "cmd.choiceEmpty": [
+    "0.options.0.choices.0.name BASE_TYPE_BAD_LENGTH: Must be between 1 and 100 in length."
+  ],
+  "cmd.choiceNumberForString": [
+    "0.options.0.choices.0.value STRING_TYPE_CONVERT: Could not interpret \"5\" as string."
+  ],
+  "cmd.choiceStringForInt": [
+    "0.options.0.choices.0.value NUMBER_TYPE_COERCE: Value \"x\" is not int53."
+  ],
+  "cmd.choicesAndAuto": [],
+  "cmd.autoOnUser": [],
+  "cmd.choicesOnUser": [],
+  "cmd.minOverMax": [],
+  "cmd.minLenOverMax": [
+    "0.options.0.max_length NUMBER_TYPE_MIN: Int value should be greater than or equal to 5."
+  ],
+  "cmd.maxLen7000": [
+    "0.options.0.max_length NUMBER_TYPE_MAX: int value should be less than or equal to 6000."
+  ],
+  "cmd.minOnString": [],
+  "cmd.maxLenOnInt": [],
+  "cmd.permsNumber": [],
+  "cmd.permsBad": [
+    "0.default_member_permissions NUMBER_TYPE_COERCE: Value \"nope\" is not int."
+  ],
+  "cmd.contextsBad": [
+    "0.contexts.0 ENUM_TYPE_COERCE: Value \"9\" is not a valid enum value."
+  ],
+  "cmd.optType99": [
+    "0.options.0 UNION_TYPE_CHOICES: Value of field \"type\" must be one of (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)."
+  ],
+  "cmd.total8001": [
+    "0 APPLICATION_COMMAND_TOO_LARGE: Command exceeds maximum size (8000)"
+  ],
+  "cmd.locBad": [
+    "0.name_localizations.xx ENUM_TYPE_COERCE: Value \"xx\" is not a valid enum value."
+  ],
+  "cmd.locUpper": [
+    "0.name_localizations APPLICATION_COMMAND_INVALID_NAME: Command name is invalid"
+  ],
+  "cmd.emojiName": [
+    "0.name STRING_TYPE_REGEX: String value did not match validation regex."
+  ],
+  "cmd.dashName": [],
+  "cmd.accentName": [],
+  "cmd.symbolName": [
+    "0.name STRING_TYPE_REGEX: String value did not match validation regex."
+  ],
+  "msg.contentTrue": [],
+  "msg.contentFloat": [
+    "content STRING_TYPE_CONVERT: Could not interpret \"1.5\" as string."
+  ],
+  "msg.contentArray": [
+    "content STRING_TYPE_CONVERT: Could not interpret \"['a']\" as string."
+  ],
+  "msg.colorDigits": [],
+  "msg.fieldNull": [
+    "embeds.0.fields.0.value BASE_TYPE_REQUIRED: This field is required"
+  ],
+  "msg.fieldEmptyBack": [],
+  "msg.footerNoText": [],
+  "msg.authorNoName": [],
+  "msg.onlyFooter": [],
+  "msg.onlyFooterEmpty": [
+    "embeds.0.description BASE_TYPE_REQUIRED: This field is required"
+  ],
+  "msg.timestampDate": [],
+  "msg.timestampSpace": [],
+  "msg.content2001": [
+    "content BASE_TYPE_MAX_LENGTH: Must be 2000 or fewer in length."
+  ],
+  "msg.embed11": [
+    "embeds BASE_TYPE_MAX_LENGTH: Must be 10 or fewer in length."
+  ],
+  "msg.title257": [
+    "embeds.0.title BASE_TYPE_MAX_LENGTH: Must be 256 or fewer in length."
+  ],
+  "msg.desc4097": [
+    "embeds.0.description BASE_TYPE_MAX_LENGTH: Must be 4096 or fewer in length."
+  ],
+  "msg.footer2049": [
+    "embeds.0.footer.text BASE_TYPE_MAX_LENGTH: Must be 2048 or fewer in length."
+  ],
+  "msg.author257": [
+    "embeds.0.author.name BASE_TYPE_MAX_LENGTH: Must be 256 or fewer in length."
+  ],
+  "msg.fields26": [
+    "embeds.0.fields BASE_TYPE_MAX_LENGTH: Must be 25 or fewer in length."
+  ],
+  "msg.fieldName257": [
+    "embeds.0.fields.0.name BASE_TYPE_MAX_LENGTH: Must be 256 or fewer in length."
+  ],
+  "msg.fieldValue1025": [
+    "embeds.0.fields.0.value BASE_TYPE_MAX_LENGTH: Must be 1024 or fewer in length."
+  ],
+  "msg.total6001": [
+    "embeds MAX_EMBED_SIZE_EXCEEDED: Embed size exceeds maximum size of 6000"
+  ],
+  "msg.poll11": [
+    "poll.answers BASE_TYPE_BAD_LENGTH: Must be between 1 and 10 in length."
+  ],
+  "msg.pollQ301": [
+    "poll.question.text BASE_TYPE_BAD_LENGTH: Must be between 1 and 300 in length."
+  ],
+  "msg.pollA56": [
+    "proto_data.poll.answers.0 POLL_ANSWER_TEXT_INVALID_LENGTH: Poll answer text cannot exceed 55 characters"
+  ],
+  "msg.pollA301": [
+    "poll.answers.0.poll_media.text BASE_TYPE_BAD_LENGTH: Must be between 1 and 300 in length."
+  ],
+  "msg.pollNoQ": ["poll.question BASE_TYPE_REQUIRED: This field is required"],
+  "msg.pollNoA": ["poll.answers BASE_TYPE_REQUIRED: This field is required"],
+  "msg.pollOk": [],
+  "msg.pollBadEmojiId": [
+    "poll.answers.0.poll_media.emoji UNKNOWN_EMOJI: Unknown emoji"
+  ],
+  "msg.stickers4": [
+    "sticker_ids BASE_TYPE_MAX_LENGTH: Must be 3 or fewer in length."
+  ],
+  "msg.nonce26": [
+    "nonce NONCE_TYPE_TOO_LONG: Must be 25 or fewer characters long."
+  ],
+  "msg.mentionsBad": [
+    "allowed_mentions.parse.0 ENUM_TYPE_COERCE: Value \"nope\" is not a valid enum value."
+  ],
+  "msg.mentionsBoth": [
+    "allowed_mentions MESSAGE_ALLOWED_MENTIONS_PARSE_EXCLUSIVE: parse:[\"users\"] and users: [ids...] are mutually exclusive."
+  ],
+  "msg.replyBad": [
+    "message_reference.message_id NUMBER_TYPE_COERCE: Value \"x\" is not snowflake."
+  ],
+  "msg.labelNumber": [],
+  "msg.optionNumber": [],
+  "msg.optionNoValue": [
+    "components.0.components.0.options.0.value BASE_TYPE_REQUIRED: This field is required"
+  ],
+  "msg.optionNoLabel": [
+    "components.0.components.0.options.0.label BASE_TYPE_REQUIRED: This field is required"
+  ],
+  "msg.btnNull": [
+    "components.0.components.0.label BASE_TYPE_REQUIRED: This field is required"
+  ],
+  "msg.btnBoth": [
+    "components.0.components.0.emoji MODEL_TYPE_CONVERT: Expected an object/dictionary."
+  ],
+  "msg.emojiText": [
+    "components.0.components.0.emoji.name COMPONENT_INVALID_EMOJI: Invalid emoji"
+  ],
+  "msg.emojiKeycap": [],
+  "msg.emojiHeart": [],
+  "msg.emojiFlag": [],
+  "msg.emojiArrow": [],
+  "msg.emojiInfo": [],
+  "msg.emojiCopyright": [],
+  "msg.emojiX": [
+    "components.0.components.0.emoji.name COMPONENT_INVALID_EMOJI: Invalid emoji"
+  ],
+  "msg.emojiTwo": [
+    "components.0.components.0.emoji.name COMPONENT_INVALID_EMOJI: Invalid emoji"
+  ],
+  "msg.emojiShort": [
+    "components.0.components.0.emoji.name COMPONENT_INVALID_EMOJI: Invalid emoji"
+  ],
+  "msg.emojiMention": [
+    "components.0.components.0.emoji.name COMPONENT_INVALID_EMOJI: Invalid emoji"
+  ],
+  "msg.emojiArrowLeft": [],
+  "msg.emojiTriangle": [
+    "components.0.components.0.emoji.name COMPONENT_INVALID_EMOJI: Invalid emoji"
+  ],
+  "msg.emojiCheck": [
+    "components.0.components.0.emoji.name COMPONENT_INVALID_EMOJI: Invalid emoji"
+  ],
+  "msg.emojiSkin": [],
+  "msg.userDefaults": [
+    "components.0.components.0.default_values COMPONENT_TOO_MANY_DEFAULT_VALUES: The specified number of default values exceeds the specified maximum values"
+  ],
+  "msg.mentionableDefaults": [
+    "components.0.components.0.default_values.0 UNION_TYPE_CHOICES: Value of field \"type\" must be one of ('role', 'user')."
+  ],
+  "msg.sel4Rows": [],
+  "msg.v2Over40": [
+    "components BASE_TYPE_MAX_LENGTH: Must be 40 or fewer in length."
+  ],
+  "msg.v2Nested41": [
+    "components COMPONENT_MAX_TOTAL_COMPONENTS_EXCEEDED: Total number of components cannot exceed 40"
+  ],
+  "msg.v2Id": [
+    "components.0.id NUMBER_TYPE_MIN: int32 value should be greater than or equal to 0."
+  ],
+  "msg.v2TextNoContent": [
+    "components.0.content BASE_TYPE_REQUIRED: This field is required"
+  ],
+  "msg.v2TextBlank": [
+    "components.0.content BASE_TYPE_BAD_LENGTH: Must be between 1 and 4000 in length."
+  ],
+  "msg.v2GalleryNoMedia": [
+    "components.0.items.0.media BASE_TYPE_REQUIRED: This field is required"
+  ],
+  "msg.v2MediaDesc": [
+    "components.0.items.0.description BASE_TYPE_BAD_LENGTH: Must be between 1 and 1024 in length."
+  ],
+  "msg.v2MediaDescEmpty": [
+    "components.0.items.0.description BASE_TYPE_BAD_LENGTH: Must be between 1 and 1024 in length."
+  ],
+  "msg.v2AccentNeg": [
+    "components.0.accent_color NUMBER_TYPE_MIN: int value should be greater than or equal to 0."
+  ],
+  "msg.v2Both": [
+    "components.0.content BASE_TYPE_REQUIRED: This field is required"
+  ],
+  "msg.idsAndLabel": [
+    "components.0.components.0.label BASE_TYPE_MAX_LENGTH: Must be 80 or fewer in length."
+  ],
+  "msg.webhookBareType": [
+    "components.0 TAG_FIELD_MISSING: Field \"type\" is required to determine the model type."
+  ],
+  "msg.rowNoChildren": [
+    "components.0.components BASE_TYPE_REQUIRED: This field is required"
+  ],
+  "msg.childNoType": [
+    "components.0.components.0 TAG_FIELD_MISSING: Field \"type\" is required to determine the model type."
+  ],
+  "msg.channelDefaults": [
+    "components.0.components.0.default_values.0.type BASE_TYPE_CHOICES: Value must be one of ('channel',)."
+  ],
+  "msg.roleDefaults": [
+    "components.0.components.0.default_values.0.type BASE_TYPE_CHOICES: Value must be one of ('role',)."
+  ],
+  "msg.linkAndId": [
+    "components.0.components.0.custom_id COMPONENT_CUSTOM_ID_URL_MUTUALLY_EXCLUSIVE: A custom id and url cannot both be specified",
+    "components.0.components.0.url COMPONENT_CUSTOM_ID_URL_MUTUALLY_EXCLUSIVE: A custom id and url cannot both be specified"
+  ],
+  "msg.urlOnPrimary": [
+    "components.0.components.0.custom_id COMPONENT_CUSTOM_ID_URL_MUTUALLY_EXCLUSIVE: A custom id and url cannot both be specified",
+    "components.0.components.0.url COMPONENT_CUSTOM_ID_URL_MUTUALLY_EXCLUSIVE: A custom id and url cannot both be specified"
+  ],
+  "msg.badLabelAndDup": [
+    "components.0.components.0.label BASE_TYPE_MAX_LENGTH: Must be 80 or fewer in length."
+  ],
+  "msg.noLabelAndDup": [
+    "components.0.components.0.label BASE_TYPE_REQUIRED: This field is required",
+    "components.0.components.1.custom_id COMPONENT_CUSTOM_ID_DUPLICATED: Component custom id cannot be duplicated"
+  ],
+  "msg.noLabelNoId": [
+    "components.0.components.0.custom_id COMPONENT_CUSTOM_ID_REQUIRED: A custom id is required",
+    "components.0.components.0.label BASE_TYPE_REQUIRED: This field is required"
+  ],
+  "msg.contentAndMeaning": [
+    "components.0.components.0.label BASE_TYPE_REQUIRED: This field is required"
+  ],
+  "msg.embedAndMeaning": [
+    "components.0.components.0.label BASE_TYPE_REQUIRED: This field is required",
+    "embeds.0.description BASE_TYPE_REQUIRED: This field is required"
+  ],
+  "msg.blankId": [],
+  "msg.spacedLabel": [],
+  "msg.spacedOption": [],
+  "msg.disabledNoOptions": [
+    "components.0.components.0.options BASE_TYPE_BAD_LENGTH: Must be between 1 and 25 in length."
+  ],
+  "msg.userMax5": [
+    "components.0.components.0.min_values NUMBER_TYPE_MAX: Int value should be less than or equal to 5."
+  ],
+  "msg.minZero": [],
+  "msg.v2SpacedText": [],
+  "msg.v2TextWith2000": [],
+  "msg.v2ButtonLabelCounts": [],
+  "cmd.intFromText": [],
+  "cmd.intFloat": [],
+  "cmd.numberText": [
+    "0.options.0.choices.0.value NUMBER_TYPE_COERCE: Value \"x\" is not float."
+  ],
+  "cmd.numberFromText": [],
+  "cmd.value101": [
+    "0.options.0.choices.0.value APPLICATION_COMMAND_OPTIONS_VALUE_TOO_LARGE: Option value exceeds maximum size (100)"
+  ],
+  "cmd.valueEmpty": [],
+  "cmd.valueTrue": [
+    "0.options.0.choices.0.value STRING_TYPE_CONVERT: Could not interpret \"True\" as string."
+  ],
+  "cmd.choiceName101": [
+    "0.options.0.choices.0.name BASE_TYPE_BAD_LENGTH: Must be between 1 and 100 in length."
+  ],
+  "cmd.choiceLocBad": [
+    "0.options.0.choices.0.name_localizations.xx ENUM_TYPE_COERCE: Value \"xx\" is not a valid enum value."
+  ],
+  "cmd.optLocUpper": [
+    "0.options.0.name_localizations.fr APPLICATION_COMMAND_INVALID_NAME: Command name is invalid"
+  ],
+  "cmd.subInSub": [
+    "0.options.0.options.0 UNION_TYPE_CHOICES: Value of field \"type\" must be one of (3, 4, 5, 6, 7, 8, 9, 10, 11)."
+  ],
+  "cmd.optDesc101": [
+    "0.options.0.description BASE_TYPE_BAD_LENGTH: Must be between 1 and 100 in length."
+  ],
+  "cmd.optNoDesc": [
+    "0.options.0.description BASE_TYPE_REQUIRED: This field is required"
+  ],
+  "cmd.optNoName": [
+    "0.options.0.name BASE_TYPE_REQUIRED: This field is required"
+  ],
+  "cmd.optSpaces": [
+    "0.options.0.name STRING_TYPE_REGEX: String value did not match validation regex."
+  ],
+  "cmd.locSpaces": [
+    "0.name_localizations STRING_TYPE_REGEX: String value did not match validation regex."
+  ],
+  "cmd.locEmpty": [
+    "0.name_localizations.fr BASE_TYPE_BAD_LENGTH: Must be between 1 and 32 in length."
+  ],
+  "cmd.upperAndOption": [
+    "0.name APPLICATION_COMMAND_INVALID_NAME: Command name is invalid",
+    "0.options.1 APPLICATION_COMMAND_OPTIONS_NAME_INVALID: Option name o is already used in these options"
+  ],
+  "cmd.messages16": ["Maximum number of application commands reached (15)."],
+  "cmd.type9": [
+    "0.type ENUM_TYPE_COERCE: Value \"9\" is not a valid enum value."
+  ],
+  "cmd.menuEmptyDesc": [],
+  "cmd.menuOptions": [
+    "0.options APPLICATION_COMMAND_CONTEXT_MENU_OPTIONS_INVALID: Context menu commands cannot have options"
+  ],
+  "cmd.permsEcho": [],
+  "cmd.minOnStringEcho": [],
+  "msg.contentAndShape": [
+    "components.0.components.0.label BASE_TYPE_MAX_LENGTH: Must be 80 or fewer in length."
+  ],
+  "msg.contentAndEmbedShape": [
+    "embeds.0.title BASE_TYPE_MAX_LENGTH: Must be 256 or fewer in length."
+  ],
+  "msg.contentAndEmbedMeaning": [
+    "embeds.0.description BASE_TYPE_REQUIRED: This field is required"
+  ],
+  "msg.contentAndMentions": [
+    "allowed_mentions MESSAGE_ALLOWED_MENTIONS_PARSE_EXCLUSIVE: parse:[\"users\"] and users: [ids...] are mutually exclusive."
+  ],
+  "msg.contentAndSticker": [
+    "content BASE_TYPE_MAX_LENGTH: Must be 2000 or fewer in length."
+  ],
+  "msg.v2Content2001": [
+    "content MESSAGE_CANNOT_USE_LEGACY_FIELDS_WITH_COMPONENTS_V2: The 'content' field cannot be used when using MessageFlags.IS_COMPONENTS_V2"
+  ],
+  "cmd.optLocSpaces": [
+    "0.options.0.name_localizations.fr STRING_TYPE_REGEX: String value did not match validation regex."
+  ],
+  "cmd.optDescLoc101": [
+    "0.options.0.description_localizations.fr BASE_TYPE_BAD_LENGTH: Must be between 1 and 100 in length."
+  ],
+  "cmd.choiceLocEmpty": [
+    "0.options.0.choices.0.name_localizations.fr BASE_TYPE_BAD_LENGTH: Must be between 1 and 100 in length."
+  ],
+  "cmd.choiceLoc101": [
+    "0.options.0.choices.0.name_localizations.fr BASE_TYPE_BAD_LENGTH: Must be between 1 and 100 in length."
+  ],
+  "cmd.locNull": [
+    "0.name_localizations.fr BASE_TYPE_REQUIRED: This field is required"
+  ],
+  "cmd.locBadAndUpper": [
+    "0.name_localizations APPLICATION_COMMAND_INVALID_NAME: Command name is invalid"
+  ],
+  "cmd.menuLocSpaces": [],
+  "cmd.type4": [
+    "PRIMARY_ENTRY_POINT app commands must be registered as global commands"
+  ],
+  "msg.fireContent1001": [],
+  "msg.fireContent2000": [],
+  "msg.fireContent2001": [
+    "content BASE_TYPE_MAX_LENGTH: Must be 2000 or fewer in length."
+  ],
+  "msg.fireLabel50": [],
+  "msg.fireLabel81": [
+    "components.0.components.0.label BASE_TYPE_MAX_LENGTH: Must be 80 or fewer in length."
+  ],
+  "msg.fireId60": [],
+  "msg.fireId101": [
+    "components.0.components.0.custom_id BASE_TYPE_BAD_LENGTH: Must be between 1 and 100 in length."
+  ],
+  "msg.fireOption60": [],
+  "msg.fireTitle200": [],
+  "msg.firePoll40": [],
+  "msg.fireV2Text2500": [],
+  "msg.fireNonce": [],
+  "msg.premiumNoSku": [
+    "components.0.components.0.label BASE_TYPE_REQUIRED: This field is required",
+    "components.0.components.0.sku_id BUTTON_COMPONENT_SKU_ID_REQUIRED: A sku_id is required"
+  ],
+  "msg.emptyObjects": [],
+  "msg.fieldsObject": [],
+  "cmd.fireDescription": [],
+  "cmd.fireDescription101": [
+    "0.description BASE_TYPE_MAX_LENGTH: Must be 100 or fewer in length."
+  ],
+  "cmd.fireChoice": []
+}

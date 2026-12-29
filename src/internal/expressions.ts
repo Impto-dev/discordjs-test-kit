@@ -8,9 +8,22 @@ import {
   type APIUser,
 } from "discord-api-types/v10";
 import { reasonOf, recordAudit } from "./audit.js";
+import { pictureFrom } from "./images.js";
+import {
+  badLength,
+  formError,
+  REQUIRED,
+  type Problem,
+  lengthOf,
+} from "./limits.js";
 import type { DiscordMock } from "./mock.js";
 import { computePermissions, Permission } from "./payloads.js";
-import { respond, type RestHandler, type RestRequest } from "./rest.js";
+import {
+  respond,
+  type RestHandler,
+  type RestRequest,
+  type RestResponse,
+} from "./rest.js";
 import { snowflake } from "./snowflake.js";
 import { STANDARD_STICKERS } from "./standard-stickers.js";
 import type { GuildRecord } from "./state.js";
@@ -38,7 +51,63 @@ const store = (guild: GuildRecord, kind: ExpressionKind) =>
 
 function badName(kind: ExpressionKind, name: unknown) {
   const [min, max] = NAME_LENGTH[kind];
-  return typeof name !== "string" || name.length < min || name.length > max;
+  return (
+    typeof name !== "string" || lengthOf(name) < min || lengthOf(name) > max
+  );
+}
+
+const isDataUri = (image: unknown) =>
+  typeof image === "string" && image.startsWith("data:");
+const isGif = (image: unknown) => String(image).startsWith("data:image/gif");
+
+const isAvif = (image: unknown) =>
+  /^.{4}ftypavi[fs]/s.test(
+    Buffer.from(String(image).split(",")[1] ?? "", "base64").toString("latin1"),
+  );
+
+function emojiName(name: unknown): Problem[] {
+  if (name == null) return [{ path: ["name"], ...REQUIRED }];
+  const length = badLength(["name"], name, ...NAME_LENGTH.emoji);
+  return length.length || /^\w+$/.test(String(name).trim())
+    ? length
+    : [
+        {
+          path: ["name"],
+          code: "STRING_TYPE_REGEX",
+          message: "String value did not match validation regex.",
+        },
+      ];
+}
+
+/**
+ * What the test guild refused in a new emoji, a server's or the application's (2026-12-29). Both go up
+ * to 2 MiB, though the docs say 256 KiB.
+ */
+function refusedEmoji({
+  name,
+  image,
+}: Record<string, unknown>): RestResponse | undefined {
+  const problems = emojiName(name);
+  const picture = (code: string, message: string) =>
+    problems.push({ path: ["image"], code, message });
+  if (image == null) problems.push({ path: ["image"], ...REQUIRED });
+  else if (!isDataUri(image))
+    picture(
+      "BINARY_TYPE_INVALID_DATA_URI",
+      "Only data uri strings can be used.",
+    );
+  else {
+    const data = String(image).slice(String(image).indexOf(",") + 1);
+    if (Buffer.from(data, "base64").length > 2048 * 1024)
+      picture("BINARY_TYPE_MAX_SIZE", "File cannot be larger than 2048.0 kb.");
+  }
+  return (
+    formError(problems) ??
+    // "Emoji can be uploaded as JPEG, PNG, GIF, WebP, and AVIF formats" (resources/emoji).
+    (pictureFrom(image).broken && !isAvif(image)
+      ? respond.error(400, 50046, "Invalid Asset")
+      : undefined)
+  );
 }
 
 /** CREATE_GUILD_EXPRESSIONS creates, and edits or deletes one's own; MANAGE_GUILD_EXPRESSIONS any. */
@@ -356,8 +425,7 @@ export function registerExpressionRoutes(
   );
 
   // Create Guild Emoji: CREATE_GUILD_EXPRESSIONS; `image` is image data (reference#image-data, a
-  // data URI). A GIF is animated (inferred from the image type). Over 256 KiB Discord answers 400
-  // without a JSON code, so that's a Gap; so is an image that isn't a data URI (error inferred).
+  // data URI). A GIF is animated (inferred from the image type).
   rest.route(
     "POST",
     "/guilds/:guildId/emojis",
@@ -367,13 +435,13 @@ export function registerExpressionRoutes(
       if (!can(guild, Permission.CreateGuildExpressions))
         return respond.missingPermissions();
       const body = (req.body ?? {}) as Record<string, unknown>;
-      const image = typeof body.image === "string" ? body.image : "";
-      const match = /^data:(image\/[a-z]+);base64,(.*)$/.exec(image);
-      if (!match) return rest.gap("an emoji image that isn't a data URI");
-      if (Buffer.from(match[2]!, "base64").length > 256 * 1024)
-        return rest.gap("an emoji image over 256 KiB");
-      if (badName("emoji", body.name)) return respond.invalidFormBody();
-      const animated = match[1] === "image/gif";
+      // An image that isn't a data URI counts as none here, unlike in an application emoji.
+      const refused = refusedEmoji({
+        name: body.name,
+        image: isDataUri(body.image) ? body.image : null,
+      });
+      if (refused) return refused;
+      const animated = isGif(body.image);
       if (full(guild, "emoji", animated))
         return respond.error(
           400,
@@ -454,11 +522,11 @@ export function registerExpressionRoutes(
     ("description" in body &&
       body.description !== null &&
       (typeof body.description !== "string" ||
-        body.description.length > 100)) ||
+        lengthOf(body.description) > 100)) ||
     ((creating || "tags" in body) &&
       (typeof body.tags !== "string" ||
-        body.tags.length < 1 ||
-        body.tags.length > 200));
+        lengthOf(body.tags) < 1 ||
+        lengthOf(body.tags) > 200));
   rest.route(
     "POST",
     "/guilds/:guildId/stickers",
@@ -548,15 +616,22 @@ export function registerExpressionRoutes(
 
   // Application emojis (docs.discord.food/resources/emoji#list-application-emojis and the routes
   // after it): up to 2,000, names 2-32 characters and unique, never role-locked, `user` always
-  // included (the bot, inferred). A duplicate name and the 2,000 limit have no documented error,
-  // so they're a Gap, as is another application's id (the World has one app).
+  // included (the bot, inferred). The 2,000 limit has no documented error, so it's a Gap, as is
+  // another application's id (the World has one app).
   const ofApp = (req: RestRequest) =>
     req.params.appId === state.applicationId
       ? undefined
       : rest.gap("another application's emojis");
+  // Named by the test guild on 2026-12-29.
   const nameTaken = (name: unknown, exceptId?: string) =>
-    [...state.applicationEmojis.values()].some(
-      (e) => e.name === name && e.id !== exceptId,
+    formError(
+      [...state.applicationEmojis.values()]
+        .filter((e) => e.name === name && e.id !== exceptId)
+        .map(() => ({
+          path: ["name"],
+          code: "APPLICATION_EMOJI_NAME_ALREADY_TAKEN",
+          message: `An emoji named ${name} already exists for this application. Applications can not have duplicate emoji names.`,
+        })),
     );
   rest.route(
     "GET",
@@ -584,14 +659,8 @@ export function registerExpressionRoutes(
       const refused = ofApp(req);
       if (refused) return refused;
       const body = (req.body ?? {}) as Record<string, unknown>;
-      const image = typeof body.image === "string" ? body.image : "";
-      const match = /^data:(image\/[a-z]+);base64,(.*)$/.exec(image);
-      if (!match) return rest.gap("an emoji image that isn't a data URI");
-      if (Buffer.from(match[2]!, "base64").length > 256 * 1024)
-        return rest.gap("an emoji image over 256 KiB");
-      if (badName("emoji", body.name)) return respond.invalidFormBody();
-      if (nameTaken(body.name))
-        return rest.gap("a duplicate application emoji name");
+      const invalid = refusedEmoji(body) ?? nameTaken(body.name);
+      if (invalid) return invalid;
       if (state.applicationEmojis.size >= 2000)
         return rest.gap("more than 2,000 application emojis");
       const emoji: APIEmoji = {
@@ -601,7 +670,7 @@ export function registerExpressionRoutes(
         user: state.bot,
         require_colons: true,
         managed: false,
-        animated: match[1] === "image/gif",
+        animated: isGif(body.image),
         available: true,
       };
       state.applicationEmojis.set(emoji.id!, emoji);
@@ -622,9 +691,9 @@ export function registerExpressionRoutes(
       const other = Object.keys(body).find((k) => k !== "name");
       if (other) return rest.gap(`PATCH application emoji ${other}`);
       if ("name" in body) {
-        if (badName("emoji", body.name)) return respond.invalidFormBody();
-        if (nameTaken(body.name, emoji.id!))
-          return rest.gap("a duplicate application emoji name");
+        const invalid =
+          formError(emojiName(body.name)) ?? nameTaken(body.name, emoji.id!);
+        if (invalid) return invalid;
         emoji.name = body.name as string;
       }
       // Without `user`, like the upload (contract run 45912869868).

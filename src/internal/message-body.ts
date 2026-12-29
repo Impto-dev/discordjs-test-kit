@@ -17,12 +17,13 @@ import {
   type AttachmentEntry,
   type MessageFile,
 } from "./attachments.js";
+import { componentTexts } from "./component-rules.js";
+import { formError, tooLong, type Problem, lengthOf } from "./limits.js";
 import {
-  formError,
   messageProblems,
   nullProblems,
-  type Problem,
-} from "./limits.js";
+  typeProblems,
+} from "./message-rules.js";
 import type { DiscordMock } from "./mock.js";
 import { computePermissions, Permission } from "./payloads.js";
 import { pingsOf, textDisplaysIn } from "./pings.js";
@@ -144,14 +145,21 @@ function read(
       isSet(value) && ![...EVERYWHERE, ...reads].includes(field as Field),
   );
   if (other) return { body, refused: rest.gap(`a message's ${other[0]}`) };
-  const refused = formError(nullProblems(body));
+  const refused =
+    formError(nullProblems(body)) ?? formError(typeProblems(body));
   if (refused) return { body, refused };
   if (
     (body.flags ?? 0) & MessageFlags.IsVoiceMessage ||
     body.attachments?.some((a) => a.waveform || a.duration_secs)
   )
     return { body, refused: rest.gap("a voice message") };
+  // An empty object is an empty list to Discord.
+  for (const field of ["embeds", "components"] as const)
+    if (body[field] && !Array.isArray(body[field])) body[field] = [];
   if (body.embeds) body.embeds = body.embeds.map(trimmed);
+  if (body.components) body.components = componentTexts(body.components);
+  // Discord reads a number as its text.
+  if (body.content != null) body.content = String(body.content);
   return { body };
 }
 
@@ -163,14 +171,22 @@ function trimmed(embed: APIEmbed): APIEmbed {
     ...keys: K[]
   ) => {
     for (const key of keys)
-      if (typeof part?.[key] === "string") part[key] = part[key].trim();
+      if (part?.[key] != null) part[key] = String(part[key]).trim();
   };
   trim(copy, "title", "description");
   trim(copy.footer, "text");
   trim(copy.author, "name");
-  copy.fields?.forEach((field) => trim(field, "name", "value"));
+  for (const field of Array.isArray(copy.fields) ? copy.fields : [])
+    trim(field, "name", "value");
   return copy;
 }
+
+/** `embed` without a footer or an author that has no text, which Discord drops (test guild, 2026-12-29). */
+const withoutBlanks = ({ footer, author, ...embed }: APIEmbed): APIEmbed => ({
+  ...embed,
+  ...(footer?.text ? { footer } : {}),
+  ...(author?.name ? { author } : {}),
+});
 
 /** A new message a request asks for. */
 interface Posting {
@@ -229,18 +245,22 @@ export function newMessage(
     if (denied) return { answer: denied };
   }
   const stickerIds = [...new Set<string>(body.sticker_ids ?? [])];
-  const invalid = formError([
-    ...messageProblems(body, v2),
-    ...mentionProblems(body.allowed_mentions),
-    ...nonceProblems(body.nonce),
-    ...(stickerIds.length > 3
-      ? [{ path: ["sticker_ids"], message: "Must be 3 or fewer in length." }]
-      : []),
-    ...authorProblems(body),
-    ...problems,
-    ...mediaProblems(components, files),
-    ...(v2 ? legacyProblems({ ...body, content, embeds }) : []),
-  ]);
+  const wrong = messageProblems(body, v2);
+  const invalid =
+    formError([
+      ...wrong,
+      ...mentionProblems(body.allowed_mentions),
+      ...nonceProblems(body.nonce),
+      ...(stickerIds.length > 3
+        ? [{ path: ["sticker_ids"], message: "Must be 3 or fewer in length." }]
+        : []),
+      ...authorProblems(body),
+      ...problems,
+      ...(wrong.length ? [] : mediaProblems(components, files)),
+      ...(v2 && !wrong.length
+        ? legacyProblems({ ...body, content, embeds })
+        : []),
+    ]) ?? contentError(body);
   if (invalid) return { answer: invalid };
 
   const { answer, repliedTo, type, forward } = referenceOf(
@@ -270,7 +290,13 @@ export function newMessage(
   if (stickers.length < stickerIds.length)
     return { answer: respond.error(400, 50081, "Cannot use this sticker") };
 
-  const says = { content, embeds, components, files, stickers };
+  const says = {
+    content,
+    embeds: embeds.map(withoutBlanks),
+    components,
+    files,
+    stickers,
+  };
   if (!forward && isEmpty({ ...says, poll: body.poll }, v2))
     return {
       answer: unembedded ? respond.missingPermissions() : emptyMessage(v2),
@@ -443,31 +469,33 @@ export function messageEdit(
       body.content === undefined
         ? message.content
         : (body.content ?? "").trim(),
-    embeds: body.embeds ?? parts.embeds,
+    embeds: body.embeds?.map(withoutBlanks) ?? parts.embeds,
     components: body.components ?? message.components ?? [],
     files: files ?? parts.files,
     stickers: message.sticker_items ?? [],
     poll: body.poll ?? message.poll,
   };
-  const invalid = formError([
-    ...messageProblems(body, v2),
-    ...mentionProblems(body.allowed_mentions),
-    ...problems,
-    ...mediaProblems(body.components ?? [], now.files),
-    ...(body.flags != null && before & ~body.flags & IsComponentsV2
-      ? [
-          {
-            path: ["flags"],
-            code: "MESSAGE_CANNOT_REMOVE_COMPONENTS_V2_FLAG",
-            message:
-              "The MessageFlags.IS_COMPONENTS_V2 flag cannot be removed from a message once it has been set.",
-          },
-        ]
-      : []),
-    ...(v2
-      ? legacyProblems({ ...now, sticker_ids: now.stickers.map((s) => s.id) })
-      : []),
-  ]);
+  const wrong = messageProblems(body, v2);
+  const invalid =
+    formError([
+      ...wrong,
+      ...mentionProblems(body.allowed_mentions),
+      ...problems,
+      ...(wrong.length ? [] : mediaProblems(body.components ?? [], now.files)),
+      ...(body.flags != null && before & ~body.flags & IsComponentsV2
+        ? [
+            {
+              path: ["flags"],
+              code: "MESSAGE_CANNOT_REMOVE_COMPONENTS_V2_FLAG",
+              message:
+                "The MessageFlags.IS_COMPONENTS_V2 flag cannot be removed from a message once it has been set.",
+            },
+          ]
+        : []),
+      ...(v2 && !wrong.length
+        ? legacyProblems({ ...now, sticker_ids: now.stickers.map((s) => s.id) })
+        : []),
+    ]) ?? contentError(body);
   if (invalid) return { answer: invalid };
   if ((rewrites || loading) && isEmpty(now, v2))
     return { answer: emptyMessage(v2) };
@@ -514,6 +542,10 @@ export function messageEdit(
 const mayEmbed = (mock: DiscordMock, channel: APIChannel) =>
   !mock.checkBotPerms(channel, Permission.EmbedLinks);
 
+/** A text that's too long, which Discord names only when nothing else is wrong. */
+const contentError = ({ content }: Body) =>
+  formError(tooLong(["content"], content, 2000));
+
 /** What a message's text pings from: Text Displays carry a Components V2 message's. */
 const textsOf = (content: string, components: unknown[]) => [
   content,
@@ -556,7 +588,7 @@ function filesOf(
       });
       return [];
     }
-    if ((entry.description?.length ?? 0) > 1024)
+    if (lengthOf(entry.description) > 1024)
       problems.push({
         path: [...at, "description"],
         message: "Must be 1024 or fewer in length.",
@@ -712,7 +744,7 @@ function nonceProblems(nonce: unknown): Problem[] {
         message: "This field must be a string or integer.",
       },
     ];
-  return String(nonce).length > 25
+  return lengthOf(nonce) > 25
     ? [
         {
           path: ["nonce"],
@@ -739,7 +771,7 @@ function authorProblems({ username, avatar_url: avatar }: Body): Problem[] {
     message,
   });
   return [
-    ...(username != null && (username.length < 1 || username.length > 80)
+    ...(username != null && (lengthOf(username) < 1 || lengthOf(username) > 80)
       ? [name("BASE_TYPE_BAD_LENGTH", "Must be between 1 and 80 in length.")]
       : []),
     ...(username === ""

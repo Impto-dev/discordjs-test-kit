@@ -10,6 +10,7 @@ import {
 } from "discord-api-types/v10";
 import { reasonOf, recordAudit } from "./audit.js";
 import { emojiKey, reactionEmoji } from "./emojis.js";
+import { formError } from "./limits.js";
 import type { DiscordMock } from "./mock.js";
 import { Permission } from "./payloads.js";
 import { respond, type RestHandler, type RestRequest } from "./rest.js";
@@ -90,6 +91,15 @@ export function registerMessageRoutes(
       if (mock.checkBotPerms(channel, Permission.ReadMessageHistory))
         return respond.json({ items: [], has_more: false });
       const before = req.query.get("before");
+      // The test guild refused a number, a snowflake and a word (2026-12-29).
+      if (before && !/^\d{4}-\d{2}-\d{2}/.test(before))
+        return formError([
+          {
+            path: ["before"],
+            code: "DATE_TIME_TYPE_PARSE",
+            message: `Could not parse ${before}. Should be ISO8601.`,
+          },
+        ])!;
       const limit = Math.min(50, Number(req.query.get("limit") ?? 50));
       const pins = pinsIn(channel).filter(
         (m) => !before || pinnedAt.get(m.id)! < new Date(before).toISOString(),

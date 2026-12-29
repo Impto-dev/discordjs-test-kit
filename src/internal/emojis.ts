@@ -12,7 +12,7 @@ const UNICODE =
 const characters = new Intl.Segmenter();
 
 /** One emoji and nothing after it: the test guild refused "👍👍" and "👍 junk" (2026-12-27). */
-const isUnicodeEmoji = (text: string) =>
+export const isUnicodeEmoji = (text: string) =>
   UNICODE.test(text) && [...characters.segment(text)].length === 1;
 
 /** The emoji `text` names: `👍`, or a custom one as `name:id` or `<:name:id>`. Undefined when there's none. */

@@ -29,14 +29,12 @@ export function registerGuildSettingsRoutes(
     });
 
   // Get Guild Welcome Screen: "Requires the MANAGE_GUILD permission if the welcome screen is not
-  // yet enabled". The contract run got 404 10069 without it.
+  // yet enabled". The test guild answered 404 10069 with it as without it (2026-12-29).
   rest.route(
     "GET",
     "/guilds/:guildId/welcome-screen",
     authed((req) => {
       if (!guildOf(req)) return unknownGuild();
-      if (managesGuild(req))
-        return rest.gap("a welcome screen read with Manage Server");
       return respond.error(404, 10069, "Unknown Guild Welcome Screen");
     }),
   );

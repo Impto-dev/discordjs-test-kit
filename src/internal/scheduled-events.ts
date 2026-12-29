@@ -12,6 +12,7 @@ import {
   type APIUser,
 } from "discord-api-types/v10";
 import { reasonOf, recordAudit } from "./audit.js";
+import { lengthOf } from "./limits.js";
 import type { DiscordMock } from "./mock.js";
 import { computePermissions, Permission } from "./payloads.js";
 import { respond, type RestHandler } from "./rest.js";
@@ -107,7 +108,7 @@ export function createScheduledEvent(
     throw new Error(
       "discordjs-test-kit: an event's channel must be a voice channel (stage events aren't modelled)",
     );
-  if (input.name.length < 1 || input.name.length > 100)
+  if (lengthOf(input.name) < 1 || lengthOf(input.name) > 100)
     throw new Error("discordjs-test-kit: an event's name is 1-100 characters");
   requireEventPermissions(
     mock,
@@ -395,8 +396,8 @@ export function registerScheduledEventRoutes(
         ?.location;
       if (
         typeof body.name !== "string" ||
-        body.name.length < 1 ||
-        body.name.length > 100 ||
+        lengthOf(body.name) < 1 ||
+        lengthOf(body.name) > 100 ||
         body.privacy_level !== GuildScheduledEventPrivacyLevel.GuildOnly ||
         !isTime(body.scheduled_start_time) ||
         (!voice && !external) ||
@@ -495,8 +496,8 @@ export function registerScheduledEventRoutes(
       if (
         ("name" in body &&
           (typeof body.name !== "string" ||
-            body.name.length < 1 ||
-            body.name.length > 100)) ||
+            lengthOf(body.name) < 1 ||
+            lengthOf(body.name) > 100)) ||
         ("privacy_level" in body &&
           body.privacy_level !== GuildScheduledEventPrivacyLevel.GuildOnly) ||
         ("scheduled_start_time" in body &&

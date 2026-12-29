@@ -2,6 +2,7 @@ import {
   AuditLogEvent,
   AutoModerationActionType,
   AutoModerationRuleEventType,
+  AutoModerationRuleKeywordPresetType,
   AutoModerationRuleTriggerType,
   GatewayDispatchEvents,
   GatewayIntentBits,
@@ -12,6 +13,15 @@ import {
   type APIUser,
 } from "discord-api-types/v10";
 import { reasonOf, recordAudit } from "./audit.js";
+import {
+  badLength,
+  formError,
+  notInEnum,
+  outOfRange,
+  REQUIRED,
+  tooLong,
+  type Problem,
+} from "./limits.js";
 import type { DiscordMock } from "./mock.js";
 import { computePermissions, Permission } from "./payloads.js";
 import { respond, type RestHandler } from "./rest.js";
@@ -30,8 +40,9 @@ import type { GuildRecord } from "./state.js";
 // whose fields are rule_name, channel_id, keyword and keyword_matched_content).
 //
 // Modelled: KEYWORD and MENTION_SPAM rules on messages members send, with BLOCK_MESSAGE,
-// SEND_ALERT_MESSAGE and TIMEOUT. SPAM, KEYWORD_PRESET and MEMBER_PROFILE rules, the
-// MEMBER_UPDATE event, BLOCK_MEMBER_INTERACTION and members editing messages are Gaps or not
+// SEND_ALERT_MESSAGE and TIMEOUT. SPAM and KEYWORD_PRESET rules are kept and answered as the test
+// guild did on 2026-12-29, but no message trips one: Discord publishes neither its word lists nor
+// what it counts as spam. MEMBER_PROFILE rules, the MEMBER_UPDATE event, BLOCK_MEMBER_INTERACTION and members editing messages are Gaps or not
 // modelled. Nobody is exempt beyond the rule's exempt roles and channels; whether Discord exempts
 // admins is undocumented (inferred, not checked).
 
@@ -40,30 +51,37 @@ type Rule = APIAutoModerationRule;
 // resources/auto-moderation#trigger-types, "Max per Guild".
 const MAX_PER_GUILD: Partial<Record<AutoModerationRuleTriggerType, number>> = {
   [AutoModerationRuleTriggerType.Keyword]: 6,
+  [AutoModerationRuleTriggerType.Spam]: 1,
+  [AutoModerationRuleTriggerType.KeywordPreset]: 1,
   [AutoModerationRuleTriggerType.MentionSpam]: 1,
 };
 
-/**
- * What Discord stores from a rule's body (contract run 48617148198): a Keyword rule's metadata
- * gets every list, empty when not sent.
- */
+/** The trigger metadata Discord stores for a rule of each type, before what the bot sent. */
+const METADATA: Partial<
+  Record<AutoModerationRuleTriggerType, Rule["trigger_metadata"]>
+> = {
+  [AutoModerationRuleTriggerType.Keyword]: {
+    keyword_filter: [],
+    regex_patterns: [],
+    allow_list: [],
+  },
+  [AutoModerationRuleTriggerType.KeywordPreset]: {
+    presets: [],
+    allow_list: [],
+  },
+  [AutoModerationRuleTriggerType.MentionSpam]: {
+    mention_raid_protection_enabled: false,
+  },
+};
+
+/** What Discord stores of the metadata sent: nothing for a SPAM rule, whatever it holds. */
 const stored = (
   triggerType: AutoModerationRuleTriggerType,
-  body: Pick<Partial<Rule>, "trigger_metadata">,
-): Pick<Partial<Rule>, "trigger_metadata"> =>
-  body.trigger_metadata !== undefined
-    ? {
-        trigger_metadata:
-          triggerType === AutoModerationRuleTriggerType.Keyword
-            ? {
-                keyword_filter: [],
-                regex_patterns: [],
-                allow_list: [],
-                ...body.trigger_metadata,
-              }
-            : body.trigger_metadata,
-      }
-    : {};
+  sent: Partial<Rule["trigger_metadata"]> | null | undefined,
+): Rule["trigger_metadata"] =>
+  triggerType === AutoModerationRuleTriggerType.Spam
+    ? {}
+    : { ...METADATA[triggerType], ...sent };
 
 /**
  * The rule as Create answers and announces it: a Block Message action's metadata also has
@@ -122,6 +140,12 @@ function keywordPattern(keyword: string) {
   );
 }
 
+/** Rust writes the case-insensitive flag inside the pattern, which JavaScript doesn't read. */
+const regexOf = (pattern: string) =>
+  pattern.startsWith("(?i)")
+    ? new RegExp(pattern.slice(4), "i")
+    : new RegExp(pattern);
+
 /** The keyword and content a KEYWORD rule matches in `content`, if any. */
 function keywordMatch(rule: Rule, content: string) {
   const meta = rule.trigger_metadata;
@@ -133,7 +157,7 @@ function keywordMatch(rule: Rule, content: string) {
   }
   // Rust regex flavour, run as a JavaScript RegExp: most patterns agree (inferred, not checked).
   for (const pattern of meta.regex_patterns ?? []) {
-    const found = new RegExp(pattern).exec(content)?.[0];
+    const found = regexOf(pattern).exec(content)?.[0];
     if (found !== undefined && !allowed(found))
       return { keyword: pattern, matched: found };
   }
@@ -177,7 +201,9 @@ export function moderateMessage(
     const match =
       rule.trigger_type === AutoModerationRuleTriggerType.Keyword
         ? keywordMatch(rule, content)
-        : mentionMatch(rule, content);
+        : rule.trigger_type === AutoModerationRuleTriggerType.MentionSpam
+          ? mentionMatch(rule, content)
+          : undefined;
     return match ? [{ rule, ...match }] : [];
   });
   if (!hits.length) {
@@ -295,7 +321,18 @@ function execute(
   );
 }
 
-/** A rule body's problem: a Gap for what isn't modelled, 50035 for what Discord refuses. */
+/** What Discord refuses about a regex Rust can't compile. */
+const badRegex = (pattern: string): Problem => ({
+  path: ["trigger_metadata", "regex_patterns", pattern],
+  code: "AUTO_MODERATION_REGEX_SYNTAX",
+  message: `"${pattern}" has invalid syntax`,
+});
+
+/**
+ * A rule body's problem: a Gap for what isn't modelled, 50035 for what Discord refuses. The names it
+ * gives the problems are the test guild's of 2026-12-29; for a list or an entry that's too long, an
+ * alert channel and a timeout's length they're inferred.
+ */
 function invalid(
   mock: DiscordMock,
   guild: GuildRecord,
@@ -303,47 +340,77 @@ function invalid(
   triggerType: AutoModerationRuleTriggerType,
 ) {
   const { rest } = mock;
-  if (
-    triggerType !== AutoModerationRuleTriggerType.Keyword &&
-    triggerType !== AutoModerationRuleTriggerType.MentionSpam
-  )
+  if (![1, 3, 4, 5, 6, 7, 8].includes(triggerType))
+    return formError([
+      {
+        path: [],
+        code: "UNION_TYPE_CHOICES",
+        message:
+          'Value of field "trigger_type" must be one of (1, 3, 4, 5, 6, 7, 8).',
+      },
+    ]);
+  if (!(triggerType in MAX_PER_GUILD))
     return rest.gap(`an AutoMod rule with trigger_type ${triggerType}`);
   if (
     body.event_type !== undefined &&
     body.event_type !== AutoModerationRuleEventType.MessageSend
   )
     return rest.gap(`an AutoMod rule with event_type ${body.event_type}`);
-  if (body.name !== undefined && (typeof body.name !== "string" || !body.name))
-    return respond.invalidFormBody();
   const meta = body.trigger_metadata ?? {};
+  const at = (field: string) => ["trigger_metadata", field];
+  const problems: Problem[] = [
+    ...(body.name === undefined ? [] : badLength(["name"], body.name, 1, 100)),
+    ...tooLong(["exempt_roles"], body.exempt_roles ?? [], 20),
+    ...tooLong(["exempt_channels"], body.exempt_channels ?? [], 50),
+    ...(body.actions === undefined
+      ? []
+      : badLength(["actions"], body.actions, 1, 5)),
+  ];
   // Trigger Metadata Field Limits.
-  const over = (list: string[] | undefined, length: number, chars: number) =>
-    !!list && (list.length > length || list.some((s) => s.length > chars));
-  if (
-    over(meta.keyword_filter, 1000, 60) ||
-    over(meta.regex_patterns, 10, 260) ||
-    over(meta.allow_list, 100, 60) ||
-    (body.exempt_roles?.length ?? 0) > 20 ||
-    (body.exempt_channels?.length ?? 0) > 50
-  )
-    return respond.invalidFormBody();
-  for (const pattern of meta.regex_patterns ?? []) {
-    try {
-      // oxlint-disable-next-line no-new -- compiled only to see whether it throws
-      new RegExp(pattern);
-    } catch {
-      // What Discord answers an invalid Rust regex with is undocumented.
-      return rest.gap("an AutoMod regex JavaScript can't compile");
-    }
+  for (const [field, length, chars] of [
+    ["keyword_filter", 1000, 60],
+    ["regex_patterns", 10, 260],
+    ["allow_list", 100, 60],
+  ] as const) {
+    const list = meta[field] ?? [];
+    problems.push(
+      ...tooLong(at(field), list, length),
+      ...list.flatMap((item, i) => tooLong([...at(field), i], item, chars)),
+    );
   }
-  for (const action of body.actions ?? []) {
+  if (triggerType === AutoModerationRuleTriggerType.MentionSpam)
+    problems.push(
+      ...outOfRange(at("mention_total_limit"), meta.mention_total_limit, 0, 50),
+    );
+  meta.presets?.forEach((preset, i) => {
+    if (!AutoModerationRuleKeywordPresetType[preset])
+      problems.push(notInEnum([...at("presets"), i], preset));
+  });
+  for (const pattern of meta.regex_patterns ?? []) {
+    // Rust's regexes have no look-around and no backreferences (docs.rs/regex, "Syntax").
+    // Escaped backslashes are taken out first: `\\\\1` is a backslash and a 1.
+    if (/\(\?<?[=!]|\\[1-9]/.test(pattern.replaceAll("\\\\", "")))
+      problems.push(badRegex(pattern));
+    else
+      try {
+        regexOf(pattern);
+      } catch {
+        // It may be one that Rust reads and JavaScript doesn't.
+        return rest.gap("an AutoMod regex JavaScript can't compile");
+      }
+  }
+  for (const [i, action] of (body.actions ?? []).entries()) {
+    const path = ["actions", i, "metadata"];
     if (action.type === AutoModerationActionType.BlockMemberInteraction)
       return rest.gap("the BLOCK_MEMBER_INTERACTION AutoMod action");
-    if (
-      action.type === AutoModerationActionType.BlockMessage &&
-      (action.metadata?.custom_message?.length ?? 0) > 150
-    )
-      return respond.invalidFormBody();
+    if (action.type === AutoModerationActionType.BlockMessage)
+      problems.push(
+        ...tooLong(
+          [...path, "custom_message"],
+          action.metadata?.custom_message,
+          150,
+        ),
+      );
     if (action.type === AutoModerationActionType.SendAlertMessage) {
       const target = mock.state.channels.get(action.metadata?.channel_id ?? "");
       if (!target || !("guild_id" in target) || target.guild_id !== guild.id)
@@ -351,7 +418,9 @@ function invalid(
     }
     if (action.type === AutoModerationActionType.Timeout) {
       const seconds = action.metadata?.duration_seconds ?? 0;
-      if (seconds < 1 || seconds > 2419200) return respond.invalidFormBody();
+      problems.push(
+        ...outOfRange([...path, "duration_seconds"], seconds, 1, 2419200),
+      );
       if (
         !(
           computePermissions(mock.state, guild, mock.state.bot.id) &
@@ -361,8 +430,27 @@ function invalid(
         return respond.missingPermissions();
     }
   }
-  return undefined;
+  return formError(problems);
 }
+
+/** A TIMEOUT action on a rule of a type that can't have one ("can be set up for KEYWORD and MENTION_SPAM"). */
+const noTimeout = (
+  triggerType: AutoModerationRuleTriggerType,
+  actions: APIAutoModerationAction[] | undefined,
+  /** How Discord counts the rule: after those the guild has. */
+  index: number,
+) =>
+  (triggerType === AutoModerationRuleTriggerType.Spam ||
+    triggerType === AutoModerationRuleTriggerType.KeywordPreset) &&
+  actions?.some(({ type }) => type === AutoModerationActionType.Timeout)
+    ? formError([
+        {
+          path: ["rules", index],
+          code: "AUTO_MODERATION_ACTION_TYPE_DISALLOWED",
+          message: `Action type ${AutoModerationActionType.Timeout} is not permitted`,
+        },
+      ])
+    : undefined;
 
 /** What the test guild answered for a rule it doesn't have, to get, edit and delete it (2026-12-27). */
 const unknownRule = () => respond.error(404, 0, "404: Not Found");
@@ -423,14 +511,29 @@ export function registerAutoModRoutes(
         return respond.invalidFormBody();
       const problem = invalid(mock, guild, body, body.trigger_type);
       if (problem) return problem;
+      if (
+        body.trigger_type === AutoModerationRuleTriggerType.KeywordPreset &&
+        !body.trigger_metadata
+      )
+        return formError([{ path: ["trigger_metadata"], ...REQUIRED }]);
+      const rules = rulesIn(mock, guild.id);
       const max = MAX_PER_GUILD[body.trigger_type]!;
       if (
-        rulesIn(mock, guild.id).filter(
-          (r) => r.trigger_type === body.trigger_type,
-        ).length >= max
+        rules.filter((r) => r.trigger_type === body.trigger_type).length >= max
       )
-        // The docs give the limit but no error code.
-        return rest.gap(`more than ${max} AutoMod rules of one trigger type`);
+        return formError([
+          {
+            path: [],
+            code: "AUTO_MODERATION_MAX_RULES_OF_TYPE_EXCEEDED",
+            message: `Maximum number of rules with trigger type ${body.trigger_type} is ${max}`,
+          },
+        ]);
+      const disallowed = noTimeout(
+        body.trigger_type,
+        body.actions,
+        rules.length,
+      );
+      if (disallowed) return disallowed;
       const rule: Rule = {
         id: snowflake(),
         guild_id: guild.id,
@@ -438,9 +541,7 @@ export function registerAutoModRoutes(
         creator_id: state.bot.id,
         event_type: body.event_type,
         trigger_type: body.trigger_type,
-        ...(stored(body.trigger_type, {
-          trigger_metadata: body.trigger_metadata ?? {},
-        }) as Pick<Rule, "trigger_metadata">),
+        trigger_metadata: stored(body.trigger_type, body.trigger_metadata),
         actions: body.actions,
         enabled: body.enabled ?? false,
         exempt_roles: body.exempt_roles ?? [],
@@ -472,12 +573,17 @@ export function registerAutoModRoutes(
       const rule = ruleIn(guild, req.params.ruleId!);
       if (!rule) return unknownRule();
       const body = (req.body ?? {}) as Partial<Rule> & Record<string, unknown>;
-      const problem = invalid(mock, guild, body, rule.trigger_type);
+      const problem =
+        invalid(mock, guild, body, rule.trigger_type) ??
+        noTimeout(
+          rule.trigger_type,
+          body.actions,
+          rulesIn(mock, guild.id).indexOf(rule),
+        );
       if (problem) return problem;
       const editable = [
         "name",
         "event_type",
-        "trigger_metadata",
         "actions",
         "enabled",
         "exempt_roles",
@@ -485,7 +591,11 @@ export function registerAutoModRoutes(
       ] as const;
       for (const key of editable)
         if (body[key] !== undefined) Object.assign(rule, { [key]: body[key] });
-      Object.assign(rule, stored(rule.trigger_type, body));
+      if (body.trigger_metadata !== undefined)
+        rule.trigger_metadata = stored(
+          rule.trigger_type,
+          body.trigger_metadata,
+        );
       announceRule(
         mock,
         guild,

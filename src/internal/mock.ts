@@ -55,6 +55,12 @@ import {
   overridesFor,
   registerCommandPermissionRoutes,
 } from "./command-permissions.js";
+import {
+  commandListProblems,
+  commandProblems,
+  guildEntryPoint,
+  tooManyCommands,
+} from "./command-rules.js";
 import { emojiKey, reactionEmoji } from "./emojis.js";
 import { registerExpressionRoutes } from "./expressions.js";
 import { FORUM_FIELDS, forumFields } from "./forums.js";
@@ -67,8 +73,13 @@ import {
   channelEditError,
   choicesLimitError,
   formError,
+  idProblems,
+  listOf,
   modalLimitError,
   threadNameError,
+  type Fields,
+  type Problem,
+  lengthOf,
 } from "./limits.js";
 import { banUser, kickMember, registerMemberRoutes } from "./members.js";
 import { messageEdit, newMessage } from "./message-body.js";
@@ -2186,6 +2197,29 @@ export class DiscordMock {
           return respond.unauthorized();
         // A guild the bot left or was kicked from. 50001 is what a channel there answers
         // (no VIEW_CHANNEL); that a guild route answers it too is inferred, not checked.
+        const malformed = formError([
+          ...Object.entries(req.params).flatMap(([name, id]) =>
+            name.endsWith("Id") && !id.startsWith("@")
+              ? idProblems(
+                  [
+                    name === "appId"
+                      ? "application_id"
+                      : name.replace("Id", "_id"),
+                  ],
+                  id,
+                )
+              : [],
+          ),
+          // Archived threads and pins page by date.
+          ...(/\/threads\/archived\/|\/messages\/pins$/.test(req.path)
+            ? []
+            : ["after", "before", "around"].flatMap((name) =>
+                req.query.has(name)
+                  ? idProblems([name], req.query.get(name))
+                  : [],
+              )),
+        ]);
+        if (malformed) return malformed;
         const guildId = req.params.guildId;
         if (guildId && state.guilds.has(guildId) && !state.botIn(guildId))
           return respond.missingAccess();
@@ -2249,8 +2283,8 @@ export class DiscordMock {
         if (
           "username" in body &&
           (typeof body.username !== "string" ||
-            body.username.length < 2 ||
-            body.username.length > 32)
+            lengthOf(body.username) < 2 ||
+            lengthOf(body.username) > 32)
         )
           return respond.invalidFormBody();
         const picture = pictureFrom(body.avatar);
@@ -2344,15 +2378,15 @@ export class DiscordMock {
           return respond.error(403, 50001, "Missing Access");
         const outside = outsideGuild(req.params);
         if (outside) return outside;
-        // docs.discord.food/interactions/application-commands: a CHAT_INPUT command needs a description.
+        const wrong: Problem[] = [];
+        const commands = listOf([], req.body, wrong);
+        const refused =
+          formError(wrong) ??
+          formError(commandListProblems(commands)) ??
+          guildEntryPoint(commands, req.params.guildId) ??
+          tooManyCommands(commands);
+        if (refused) return refused;
         const bodies = req.body as RESTPostAPIApplicationCommandsJSONBody[];
-        if (
-          bodies.some(
-            (c) =>
-              (c.type ?? 1) === 1 && !("description" in c && c.description),
-          )
-        )
-          return respond.invalidFormBody();
         return respond.json(state.setCommands(scope(req.params), bodies));
       });
     rest.route(
@@ -2392,15 +2426,19 @@ export class DiscordMock {
           const outside = outsideGuild(req.params);
           if (outside) return outside;
           const body = req.body as RESTPostAPIApplicationCommandsJSONBody;
-          if (
-            (body.type ?? 1) === 1 &&
-            !("description" in body && body.description)
-          )
-            return respond.invalidFormBody();
-          const { command, created } = state.upsertCommand(
-            scopeOf(req.params),
-            body,
-          );
+          const scope = scopeOf(req.params);
+          const others = [...(state.commands.get(scope)?.values() ?? [])];
+          const refused =
+            formError(commandProblems(body as unknown as Fields)) ??
+            guildEntryPoint([body], req.params.guildId) ??
+            tooManyCommands([
+              ...others.filter(
+                (c) => c.name !== body.name || c.type !== (body.type ?? 1),
+              ),
+              body,
+            ]);
+          if (refused) return refused;
+          const { command, created } = state.upsertCommand(scope, body);
           return respond.json(command, created ? 201 : 200);
         }),
       );
@@ -2418,7 +2456,7 @@ export class DiscordMock {
         }),
       );
       // #edit-global-application-command: 200 with the command. Renaming onto a name the scope
-      // already uses has an error code (40041) but no documented trigger: a Gap until checked.
+      // already uses is 40041 (test guild, 2026-12-29).
       rest.route(
         "PATCH",
         `${base}/:commandId`,
@@ -2434,8 +2472,16 @@ export class DiscordMock {
             name: previous.name,
             ...body,
           };
+          const refused = formError(
+            commandProblems({ ...previous, ...body } as unknown as Fields),
+          );
+          if (refused) return refused;
           if (state.commandNamed(scope, patch, previous.id))
-            return rest.gap("rename a command onto an existing name");
+            return respond.error(
+              400,
+              40041,
+              "An application command with that name already exists",
+            );
           return respond.json(state.editCommand(scope, previous.id, body)!);
         }),
       );
@@ -3198,6 +3244,10 @@ export class DiscordMock {
         const body = req.body as
           | RESTPostAPICurrentUserCreateDMChannelJSONBody
           | undefined;
+        const malformed = formError(
+          idProblems(["recipient_id"], body?.recipient_id),
+        );
+        if (malformed) return malformed;
         const user = state.users.get(body?.recipient_id ?? "");
         if (!user) return respond.error(404, 10013, "Unknown User");
         return respond.json(state.dmChannel(user.id));

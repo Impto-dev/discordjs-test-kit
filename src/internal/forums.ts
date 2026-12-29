@@ -10,6 +10,7 @@ import {
   notInEnum,
   threadDurationError,
   type Problem,
+  lengthOf,
 } from "./limits.js";
 import { respond, type RestResponse } from "./rest.js";
 import { snowflake } from "./snowflake.js";
@@ -86,7 +87,7 @@ export function forumFields(
         code: "BASE_TYPE_REQUIRED",
         message: "This field is required",
       });
-    else if (tag.name.length > 50)
+    else if (lengthOf(tag.name) > 50)
       problems.push({
         path: [...path, "name"],
         message: "Must be 50 or fewer in length.",

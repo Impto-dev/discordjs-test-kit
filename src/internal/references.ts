@@ -8,7 +8,7 @@ import {
   type RESTAPIMessageReference,
 } from "discord-api-types/v10";
 import { copiesOf } from "./attachments.js";
-import { formError } from "./limits.js";
+import { formError, idProblems } from "./limits.js";
 import type { DiscordMock } from "./mock.js";
 import { Permission } from "./payloads.js";
 import { respond, type RestResponse } from "./rest.js";
@@ -52,6 +52,10 @@ export function referenceOf(
 ): Referenced {
   if (!reference) return {};
   const id = reference.message_id;
+  const malformed = formError(
+    idProblems(["message_reference", "message_id"], id),
+  );
+  if (malformed) return { answer: malformed };
   if (reference.type === MessageReferenceType.Forward) {
     if (!alone)
       return {

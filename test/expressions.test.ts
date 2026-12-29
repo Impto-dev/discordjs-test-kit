@@ -328,3 +328,76 @@ it("deletes an application emoji", async () => {
   // Assert
   expect((await client.application!.emojis.fetch()).size).toBe(0);
 });
+
+it("takes an application emoji up to 2 MB, and refuses a larger one", async () => {
+  // Arrange
+  await login([GatewayIntentBits.Guilds]);
+  const { emojis } = client.application!;
+  const png = Buffer.from(PNG.split(",")[1]!, "base64");
+  const padded = (size: number) =>
+    Buffer.concat([png, Buffer.alloc(size - png.length)]);
+
+  // Act
+  const large = await emojis.create({
+    attachment: padded(300 * 1024),
+    name: "large",
+  });
+  const tooLarge = emojis.create({
+    attachment: padded(2100 * 1024),
+    name: "huge",
+  });
+
+  // Assert
+  expect(large.name).toBe("large");
+  await expect(tooLarge).rejects.toThrow("image[BINARY_TYPE_MAX_SIZE]");
+});
+
+it("refuses an emoji Discord does, the application's or the server's", async () => {
+  // Arrange
+  const guild = mock.createGuild("g");
+  mock.grantBot(Permission.CreateGuildExpressions);
+  await login([GatewayIntentBits.Guilds]);
+  const { emojis } = client.application!;
+  await emojis.create({ attachment: PNG, name: "check" });
+  const upload = (route: `/${string}`, body: object) =>
+    client.rest.post(route, { body });
+  const own = Routes.applicationEmojis(client.application!.id);
+
+  // Act
+  const answers = await Promise.allSettled([
+    upload(own, { name: "a b", image: PNG }),
+    upload(own, { name: "a", image: PNG }),
+    upload(own, { name: "check", image: PNG }),
+    upload(own, { name: "cross", image: "nope" }),
+    upload(own, { name: "cross", image: "data:image/png;base64,AAAA" }),
+    upload(Routes.guildEmojis(guild.id), { name: "cross", image: "nope" }),
+  ]);
+
+  // Assert
+  expect(
+    answers.map((a) => (a as PromiseRejectedResult).reason.message),
+  ).toEqual([
+    expect.stringContaining("name[STRING_TYPE_REGEX]"),
+    expect.stringContaining("name[BASE_TYPE_BAD_LENGTH]"),
+    expect.stringContaining("name[APPLICATION_EMOJI_NAME_ALREADY_TAKEN]"),
+    expect.stringContaining("image[BINARY_TYPE_INVALID_DATA_URI]"),
+    "Invalid Asset",
+    expect.stringContaining("image[BASE_TYPE_REQUIRED]"),
+  ]);
+});
+
+it("takes an AVIF emoji", async () => {
+  await login([GatewayIntentBits.Guilds]);
+  const avif = Buffer.concat([
+    Buffer.from([0, 0, 0, 28]),
+    Buffer.from("ftypavif"),
+    Buffer.alloc(40),
+  ]);
+
+  const emoji = await client.application!.emojis.create({
+    attachment: `data:image/avif;base64,${avif.toString("base64")}`,
+    name: "check",
+  });
+
+  expect(emoji.name).toBe("check");
+});

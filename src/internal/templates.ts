@@ -1,4 +1,5 @@
 import { ChannelType, OverwriteType } from "discord-api-types/v10";
+import { lengthOf } from "./limits.js";
 import type { DiscordMock } from "./mock.js";
 import { computePermissions, guildPayload, Permission } from "./payloads.js";
 import { respond, type RestHandler } from "./rest.js";
@@ -146,10 +147,11 @@ export function registerTemplateRoutes(
   const badText = (body: { name?: unknown; description?: unknown }) =>
     (body.name !== undefined &&
       (typeof body.name !== "string" ||
-        body.name.length < 1 ||
-        body.name.length > 100)) ||
+        lengthOf(body.name) < 1 ||
+        lengthOf(body.name) > 100)) ||
     (body.description != null &&
-      (typeof body.description !== "string" || body.description.length > 120));
+      (typeof body.description !== "string" ||
+        lengthOf(body.description) > 120));
 
   rest.route(
     "GET",

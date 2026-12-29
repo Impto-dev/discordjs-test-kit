@@ -1,9 +1,11 @@
 import { EventEmitter } from "node:events";
 import {
+  ApplicationCommandOptionType,
   ApplicationCommandType,
   ChannelType,
   type APIApplicationRoleConnectionMetadata,
   type APIApplicationCommand,
+  type APIApplicationCommandOption,
   type APIAutoModerationRule,
   type APIApplicationCommandPermission,
   type APIAuditLogEntry,
@@ -908,6 +910,9 @@ export class DiscordState extends EventEmitter<{
     const command = {
       ...previous,
       ...patch,
+      ...("options" in patch && patch.options
+        ? { options: optionsKept(patch.options) }
+        : {}),
       version: snowflake(),
     } as APIApplicationCommand;
     commands.delete(key);
@@ -961,6 +966,9 @@ export class DiscordState extends EventEmitter<{
       description: "",
       ...(scope === "global" ? {} : { guild_id: scope }),
       ...body,
+      ...("options" in body && body.options
+        ? { options: optionsKept(body.options) }
+        : {}),
     } as APIApplicationCommand;
   }
 
@@ -1017,6 +1025,31 @@ export class DiscordState extends EventEmitter<{
       );
     return message;
   }
+}
+
+/**
+ * A command's options as Discord keeps them: a number option's choices are numbers, whether the bot
+ * sent 7 or "7", and an integer's lose their decimals (test guild, 2026-12-29).
+ */
+function optionsKept(
+  options: APIApplicationCommandOption[],
+): APIApplicationCommandOption[] {
+  const { Integer, Number: Float } = ApplicationCommandOptionType;
+  return options.map((option) => {
+    if ("options" in option && option.options)
+      return {
+        ...option,
+        options: optionsKept(option.options),
+      } as typeof option;
+    if (option.type !== Integer && option.type !== Float) return option;
+    if (!("choices" in option) || !option.choices) return option;
+    const kept = (value: unknown) =>
+      option.type === Integer ? Math.trunc(Number(value)) : Number(value);
+    return {
+      ...option,
+      choices: option.choices.map((c) => ({ ...c, value: kept(c.value) })),
+    } as typeof option;
+  });
 }
 
 /** Names are unique "per application, per type, within each scope". */

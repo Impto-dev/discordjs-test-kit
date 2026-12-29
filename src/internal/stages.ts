@@ -9,6 +9,7 @@ import {
   type APIUser,
 } from "discord-api-types/v10";
 import { reasonOf, recordAudit } from "./audit.js";
+import { lengthOf } from "./limits.js";
 import type { DiscordMock } from "./mock.js";
 import { computePermissions, Permission } from "./payloads.js";
 import { respond, type RestHandler } from "./rest.js";
@@ -61,7 +62,7 @@ export function startStage(
   const guild = requireModerator(mock, user, channel);
   if (mock.state.stageInstances.has(channel.id))
     throw new Error(`discordjs-test-kit: #${channel.name} is already live`);
-  if (topic.length < 1 || topic.length > 120)
+  if (lengthOf(topic) < 1 || lengthOf(topic) > 120)
     throw new Error(
       `discordjs-test-kit: a stage topic is 1-120 characters, not ${topic.length}`,
     );

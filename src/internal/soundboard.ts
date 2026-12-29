@@ -6,6 +6,7 @@ import {
   RESTJSONErrorCodes,
 } from "discord-api-types/v10";
 import { reasonOf, recordAudit } from "./audit.js";
+import { lengthOf } from "./limits.js";
 import type { DiscordMock } from "./mock.js";
 import { computePermissions, Permission } from "./payloads.js";
 import { respond, type RestHandler } from "./rest.js";
@@ -28,7 +29,7 @@ const MAX_BYTES = 512 * 1024;
 type SoundFields = Record<string, unknown>;
 
 const badName = (name: unknown) =>
-  typeof name !== "string" || name.length < 2 || name.length > 32;
+  typeof name !== "string" || lengthOf(name) < 2 || lengthOf(name) > 32;
 const badVolume = (volume: unknown) =>
   volume !== null &&
   volume !== undefined &&

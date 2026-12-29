@@ -5,6 +5,7 @@ import {
   type APIVoiceState,
   type APIChannel,
 } from "discord-api-types/v10";
+import { lengthOf } from "./limits.js";
 import type { DiscordMock } from "./mock.js";
 import { computePermissions, Permission } from "./payloads.js";
 import { respond, type RestHandler } from "./rest.js";
@@ -332,7 +333,7 @@ export function registerVoiceRoutes(
       const { status } = (req.body ?? {}) as { status?: unknown };
       if (
         status !== null &&
-        (typeof status !== "string" || status.length > 500)
+        (typeof status !== "string" || lengthOf(status) > 500)
       )
         return respond.invalidFormBody();
       mock.gateway.dispatch(
