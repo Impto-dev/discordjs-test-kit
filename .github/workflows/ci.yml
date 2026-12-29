@@ -11,9 +11,12 @@ jobs:
       max-parallel: 8
       matrix:
         load: [0, 12]
-        setup: ["22", "24", "26", "22 discord.js@14.26.4 vitest@4.1.2"]
+        setup: ["24", "22 discord.js@14.26.4 vitest@4.1.2"]
+        ref: [04f9452df63f24bfa5baf16d949767e4fb5950cc, dbf395bd5b5a51b1af55058e5d25ef14c3cbc6ef]
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
       - id: s
         run: |
           s="${{ matrix.setup }}"; echo "node=${s%% *}" >> $GITHUB_OUTPUT
@@ -34,5 +37,5 @@ jobs:
           kill $(jobs -p) 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         with:
-          name: r-${{ strategy.job-index }}-load${{ matrix.load }}
+          name: s-${{ matrix.ref }}-${{ strategy.job-index }}-load${{ matrix.load }}
           path: out
