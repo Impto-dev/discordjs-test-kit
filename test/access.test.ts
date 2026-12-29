@@ -496,6 +496,45 @@ it("reacts with an animated server emoji, and refuses more than one emoji", asyn
   await message.react("🇨🇦");
 });
 
+// Each was sent to the test guild as a reaction (2026-12-29).
+it("takes an emoji written as Discord writes it, and refuses the other ways", async () => {
+  const { discord, alice, general, start, text } = await world(
+    Permission.AddReactions,
+  );
+  await start();
+  const message = await text(general).send("Vote");
+
+  const letters = ["🇦", "🇾", "🇳"];
+  const plain = ["❤", "❤\uFE0F", "☑", "©", "1\u20E3", "1\uFE0F\u20E3", "🫩"];
+  const joined = ["👁\u200D🗨", "❤\uFE0F\u200D🔥"];
+  for (const emoji of [...letters, ...plain, ...joined])
+    await message.react(emoji);
+  const shown = (await message.fetch(true)).reactions.cache;
+  expect([...shown.keys()]).toEqual([...letters, ...plain, ...joined]);
+
+  // Alice presses the first one, as the message shows it.
+  const vote = discord.messages(general).at(-1)!;
+  alice.react(vote, vote.reactions![0]!.emoji);
+  await discord.waitForIdle();
+  expect(shown.get("🇦")!.count).toBe(2);
+
+  for (const emoji of [
+    "👍\uFE0F",
+    "👍\uFE0E",
+    "©\uFE0F",
+    "❤\u200D🔥",
+    "🧑\u200D⚕",
+    "👁\uFE0F\u200D🗨\uFE0F",
+    "👩\u200D🍕",
+    "🎉🏽",
+    "🏽",
+    "🇾🇳",
+    "★",
+    "1",
+  ])
+    await expect(message.react(emoji), emoji).rejects.toEqual(code(10014));
+});
+
 it("lets a moderator delete a member's message, and says so in the audit log", async () => {
   const { discord, server, general, alice, client, start } = await world(
     Permission.ViewAuditLog,

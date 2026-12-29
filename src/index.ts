@@ -6,6 +6,7 @@ import {
   GatewayIntentBits,
   MessageType,
   type APIMessage,
+  type APIPartialEmoji,
   type APIUser,
 } from "discord-api-types/v10";
 import type { ApplicationCommandDataResolvable, Client } from "discord.js";
@@ -91,6 +92,8 @@ export type ChatChannel<G extends string = string> =
 export type Role<G extends string = string> = Handle<"role", G>;
 /** A custom emoji, which members upload with `member.addEmoji`. */
 export type Emoji<G extends string = string> = Handle<"emoji", G>;
+/** An emoji as a message shows it: `message.reactions[0].emoji`. */
+export type ShownEmoji = APIPartialEmoji & { readonly [kind]?: never };
 /** A guild sticker, which members upload with `member.addSticker`. */
 export type Sticker<G extends string = string> = Handle<"sticker", G>;
 /** A scheduled event, which members create with `member.createEvent`. */
@@ -325,17 +328,17 @@ export interface Member<G extends string = string> extends Handle<"member", G> {
   ): Thread<G>;
   /**
    * Reacts to `message`, with an emoji or with one of the server's own: the emoji `addEmoji` returned,
-   * or its name as typed in the app, `":pog:"`. The bot hears `messageReactionAdd` with
-   * GuildMessageReactions.
+   * or its name as typed in the app, `":pog:"`. To join a reaction the message already has, pass its
+   * emoji: `message.reactions[0].emoji`. The bot hears `messageReactionAdd` with GuildMessageReactions.
    * @example
    * ```ts
    * alice.react(rulesMessage, "✅");
    * await discord.waitForDM(alice, "You're verified");
    * ```
    */
-  react(message: Message<G>, emoji: string | Emoji<G>): void;
+  react(message: Message<G>, emoji: string | Emoji<G> | ShownEmoji): void;
   /** Takes back their reaction to `message`; the bot hears `messageReactionRemove`. */
-  unreact(message: Message<G>, emoji: string | Emoji<G>): void;
+  unreact(message: Message<G>, emoji: string | Emoji<G> | ShownEmoji): void;
   /**
    * Votes in the poll on `message` for the answer labelled `answer`, or several where the poll
    * allows it. The bot hears `messagePollVoteAdd` with GuildMessagePolls. Voting again needs `unvote`
@@ -1679,11 +1682,11 @@ class MemberActor {
     this.actor().deleteOwnMessage(message);
   }
 
-  react(message: APIMessage, emoji: string | Emoji): void {
+  react(message: APIMessage, emoji: string | Emoji | ShownEmoji): void {
     this.actor().react(message, emojiText(emoji));
   }
 
-  unreact(message: APIMessage, emoji: string | Emoji): void {
+  unreact(message: APIMessage, emoji: string | Emoji | ShownEmoji): void {
     this.actor().unreact(message, emojiText(emoji));
   }
 
@@ -2052,8 +2055,10 @@ class MemberActor {
 }
 
 /** An emoji as the bot names it in a request. */
-const emojiText = (emoji: string | Emoji) =>
-  typeof emoji === "string" ? emoji : `${emoji.name}:${emoji.id}`;
+const emojiText = (emoji: string | Emoji | ShownEmoji) => {
+  if (typeof emoji === "string") return emoji;
+  return emoji.id ? `${emoji.name}:${emoji.id}` : emoji.name!;
+};
 
 /** Handles become the ids Discord sends for user, role and channel options; files stay files. */
 function optionIds(options: Record<string, OptionValue>) {

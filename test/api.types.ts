@@ -173,6 +173,14 @@ expectTypeOf(dmAnswer).toEqualTypeOf<Message<never>>();
 const dm = alice.dm({ content: "x" });
 expectTypeOf(dm).not.toBeNever();
 alice.react(dm, "✅");
+// A reaction's emoji as the message shows it, but no handle that isn't the server's own emoji
+alice.react(dm, dm.reactions![0]!.emoji);
+// @ts-expect-error
+alice.react(dm, carol.addEmoji("pog"));
+// @ts-expect-error
+alice.react(dm, challengesChannel);
+// @ts-expect-error
+alice.unreact(dm, carol);
 // A message held by its plain type still reads
 const held: Message = await alice.runCommand(challengesChannel, "join");
 void held.content;
