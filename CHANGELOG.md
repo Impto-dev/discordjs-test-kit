@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.0
 
 What a bot sends is checked as Discord checks it. The kit's answers to more than 250 messages and commands were compared with a real Discord server's. Twenty-four more open-source bots were run on it to find what was missing.
 
@@ -53,6 +53,7 @@ These are about the test itself:
 - A bot joining a channel it can't connect to gets no answer, as on Discord, and `waitForSound` says why.
 - A button that deletes its own message without answering the press ends the click. It used to fail with "The application did not respond", though the message was gone.
 - Moving a member to a channel that isn't a voice channel is a 400, and muting or moving someone no longer sends `guildMemberUpdate`.
+- Kicking or banning the last member in a voice channel ends its session and clears its status.
 - `startThread` with a name that isn't text fails, instead of making a thread named after an object.
 
 ## 0.9.0
