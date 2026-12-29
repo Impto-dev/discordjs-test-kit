@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-What a bot sends is checked as Discord checks it. The kit's answers to more than 250 messages and commands were compared with a real Discord server's. Twelve more open-source bots were run on it to find what was missing.
+What a bot sends is checked as Discord checks it. The kit's answers to more than 250 messages and commands were compared with a real Discord server's. Twenty-four more open-source bots were run on it to find what was missing.
 
 ### May fail tests that passed
 
@@ -15,6 +15,7 @@ Discord refuses these, so the kit does too:
 - An id that isn't one, such as `channel.messages.fetch("undefined")`, is refused with 50035. It used to be a 404.
 - A new emoji whose image isn't one, such as `Buffer.from("fake")`, or whose name isn't letters, digits and underscores.
 - A role's name over 100 characters.
+- Emojis in a form Discord doesn't take, in a reaction or a button: `👍` followed by a variation selector (`"👍\uFE0F"`), a joined one without its own (`"🧔\u200D♂"`), `"©\uFE0F"`, a skin tone on something that has none, or two letters that aren't a flag.
 - AutoMod rules with no action, a regex Discord can't run, or a second rule of a kind that allows one.
 
 These are about the test itself:
@@ -28,14 +29,31 @@ These are about the test itself:
 - `guild.members.fetch({ withPresences: true })`.
 - `guild.roles.botRoleFor(client.user)`, `guild.premiumSubscriptionCount`, `guild.maximumMembers`, and what `client.application.fetch()` says about the app: how many servers it's in and which intents it has.
 - Emojis up to 2 MB, a server's or the app's.
+- The bot's own profile in a server: `guild.members.editMe({ avatar, banner, bio })`.
+- A bot that's moved or disconnected in voice hears it as on Discord. Its connection closes, and a move gives it a new voice server. If it was alone when it was disconnected, `@discordjs/voice` joins again.
+- A bot can ask for its voice channels' status and start time over the gateway (opcode 43).
 
 ### Fixed
 
+- The letters 🇦 to 🇿 work as reactions and on buttons. The kit refused them, so a bot that asks "🇾 or 🇳?" broke.
+- `member.react(message, message.reactions[0].emoji)` works with an ordinary emoji. It only did with a server's own.
+- The answer to a message command points at that message, and has the type Discord gives it (`ContextMenuCommand`).
+- A voice channel arrives with its status when the bot starts and when the channel changes. It was only in `voiceChannelStatusUpdate`.
 - An emoji counts for one character in a text's length, as on Discord. The kit counted two and refused messages Discord takes.
 - `fetchWelcomeScreen()` with Manage Server is a 404 for a server without one. It used to fail the test.
 - A slash command's number choices sent as text (`"7"`) become numbers.
 - A bot that deletes its deferred reply and then answers with a private follow-up has answered. The kit used to say the user saw nothing.
+- A button press the bot defers in private and then takes back resolves with the message that was pressed. It used to throw.
+- A cleared voice status is `""`, a number becomes text, and a text channel is refused with 50024.
 - A number where Discord takes text, such as an embed field's value, becomes text.
+- Attachments have `https:` urls, so a bot that downloads them with `node:https` works (Node 22.15 or later). Only the test's own process trusts them, not a child process.
+- `message.interaction` says which command a reply answers, and who ran it. It was always missing, so a bot that checks who opened a menu turned everyone away. A reply to a button points at the button's message.
+- Deleting a voice channel takes everyone out of it. They used to stay in a channel that was gone.
+- Joining the voice channel it's already in no longer restarts the bot's connection.
+- A bot joining a channel it can't connect to gets no answer, as on Discord, and `waitForSound` says why.
+- A button that deletes its own message without answering the press ends the click. It used to fail with "The application did not respond", though the message was gone.
+- Moving a member to a channel that isn't a voice channel is a 400, and muting or moving someone no longer sends `guildMemberUpdate`.
+- `startThread` with a name that isn't text fails, instead of making a thread named after an object.
 
 ## 0.9.0
 
