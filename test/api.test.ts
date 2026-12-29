@@ -511,6 +511,18 @@ it("quotes a message's first non-empty line when find gives up", async () => {
   ).rejects.toThrow('Last 1: "hello"');
 });
 
+it("refuses to start a thread whose name isn't text", async () => {
+  const discord = await createDiscord();
+  const server = discord.guild("g");
+  const general = discord.textChannel(server, "general");
+  const alice = discord.member(server, "alice");
+
+  // A test in plain JavaScript, or one nobody type-checks.
+  expect(() =>
+    alice.startThread(general, { name: "help" } as unknown as string),
+  ).toThrow('named {"name":"help"}: pass the name as text');
+});
+
 it("passes a member handle as a user option, under their server nickname", async () => {
   const { generalChannel, alice, bob } = await startBot();
 

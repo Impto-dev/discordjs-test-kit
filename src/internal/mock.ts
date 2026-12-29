@@ -6,6 +6,7 @@ import {
   AuditLogEvent,
   ApplicationCommandType,
   ButtonStyle,
+  type APIApplicationCommandInteractionData,
   ApplicationCommandOptionType,
   ChannelFlags,
   ChannelType,
@@ -205,6 +206,22 @@ const MAX_BUSY_WAIT_MS = 10_000;
  */
 const QUIET_CONFIRM_TURNS = 3;
 
+/** A command's name with its subcommand group and subcommand: "ticket panel create". */
+function fullName(data: APIApplicationCommandInteractionData): string {
+  const names = [data.name];
+  let options = "options" in data ? data.options : undefined;
+  for (;;) {
+    const sub = options?.find(
+      (option) =>
+        option.type === ApplicationCommandOptionType.Subcommand ||
+        option.type === ApplicationCommandOptionType.SubcommandGroup,
+    );
+    if (!sub) return names.join(" ");
+    names.push(sub.name);
+    options = "options" in sub ? sub.options : undefined;
+  }
+}
+
 /** A user-triggered interaction, and what the bot did with it. */
 export class InteractionRun extends EventEmitter<{ change: [] }> {
   state: InteractionState = "pending";
@@ -218,6 +235,10 @@ export class InteractionRun extends EventEmitter<{ change: [] }> {
   /** The choices the bot suggested (callback type 8) to an autocomplete interaction. */
   choices?: { name: string; value: string | number }[];
   readonly followups: APIMessage[] = [];
+  /** The command it ran, with its subcommand group and subcommand. */
+  commandName?: string;
+  /** The message or the user a context-menu command was used on. */
+  target?: { message: string } | { user: string };
   // Discord's deadline runs on its clock, which a starved bot process can't slow: wall time.
   readonly createdAt = wall.now();
 
@@ -339,13 +360,15 @@ export class InteractionRun extends EventEmitter<{ change: [] }> {
       this.type === InteractionType.ApplicationCommandAutocomplete
         ? "Loading options failed"
         : "The application did not respond";
-    return this.waitUntil((r) => r.state !== "pending", deadlineMs + 250).catch(
-      () => {
-        throw new Error(
-          `discordjs-test-kit: the bot didn't answer within ${deadlineMs / 1000}s, so Discord shows the user "${appText}"`,
-        );
-      },
-    );
+    const leftMs = Math.max(0, this.createdAt + deadlineMs + 250 - wall.now());
+    return this.waitUntil((r) => r.state !== "pending", leftMs).catch(() => {
+      // A button that deletes its own message without answering the press: with the message gone,
+      // there's nowhere for the app to say it failed (inferred, not checked).
+      if (this.source && !this.original) return this;
+      throw new Error(
+        `discordjs-test-kit: the bot didn't answer within ${deadlineMs / 1000}s, so Discord shows the user "${appText}"`,
+      );
+    });
   }
 
   /** The choices the bot suggested to this autocomplete interaction. */
@@ -357,6 +380,7 @@ export class InteractionRun extends EventEmitter<{ change: [] }> {
   /** The visible reply: waits through a defer until the bot edits in real content. */
   async reply(timeoutMs?: number): Promise<APIMessage> {
     await this.acknowledged();
+    if (this.state === "pending") return this.source!;
     if (this.modal)
       throw new Error(
         `discordjs-test-kit: the bot opened the form ${describeModal(this.modal)} instead of replying. Pass the values to fill it in`,
@@ -390,6 +414,9 @@ export class InteractionRun extends EventEmitter<{ change: [] }> {
       await this.waitWhileBotActive(() => !!followup(), "settle");
       const answer = followup();
       if (answer) return answer;
+      // "Thinking…" after a press, then gone: the member sees the message they pressed, changed or
+      // not, as after a deferred update.
+      if (this.source) return this.source;
       throw new Error(
         "discordjs-test-kit: the bot deleted its reply, so the user sees no answer",
       );
@@ -1551,6 +1578,10 @@ export class DiscordMock {
         : isPrivate
           ? ChannelType.PrivateThread
           : ChannelType.PublicThread;
+    if (typeof name !== "string")
+      throw new Error(
+        `discordjs-test-kit: ${user.username} can't start a thread named ${JSON.stringify(name)}: pass the name as text`,
+      );
     // Start Thread from Message: in a text channel "creates a PUBLIC_THREAD".
     if (isPrivate && message)
       throw new Error(
@@ -2201,6 +2232,14 @@ export class DiscordMock {
       message,
     );
     this.interactions.set(run.id, run);
+    if (type === InteractionType.ApplicationCommand) {
+      const command = data as APIApplicationCommandInteractionData;
+      run.commandName = fullName(command);
+      if (command.type === ApplicationCommandType.Message)
+        run.target = { message: command.target_id };
+      if (command.type === ApplicationCommandType.User)
+        run.target = { user: command.target_id };
+    }
     const botPerms = guild
       ? computePermissions(this.state, guild, this.state.bot.id, channel)
       : 0n;
@@ -3337,11 +3376,25 @@ export class DiscordMock {
     /** What makes a message an answer to `run`; a follow-up names the reply it follows. */
     const responseTo = (run: InteractionRun, followsUp?: string) => ({
       webhookId: state.applicationId,
+      // "Responses to Message Components [include] a message reference object as components always
+      // exist on preexisting messages" (receiving-and-responding#message-interaction-object).
+      ...(run.source && !followsUp
+        ? {
+            about: {
+              type: 0,
+              message_id: run.source.id,
+              channel_id: run.channelId,
+              ...(run.guildId ? { guild_id: run.guildId } : {}),
+            },
+          }
+        : {}),
       interaction: {
         id: run.id,
         type: run.type,
         userId: run.userId,
         guildId: run.guildId,
+        ...(followsUp ? {} : { commandName: run.commandName }),
+        target: run.target,
         interactedMessageId: run.source?.id,
         originalResponseMessageId: followsUp,
       },

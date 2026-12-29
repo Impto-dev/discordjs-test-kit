@@ -84,6 +84,10 @@ export interface MessageInput {
     type: number;
     userId: string;
     guildId?: string;
+    /** The command, with its subcommand: what the reply to it is named after. */
+    commandName?: string;
+    /** Context-menu commands only: the message or the user it was used on. */
+    target?: { message: string } | { user: string };
     /** Component interactions only. */
     interactedMessageId?: string;
     /** Followups only. */
@@ -783,6 +787,14 @@ export class DiscordState extends EventEmitter<{
       embeds: input.embeds ?? [],
     };
     this.parts.set(id, parts);
+    const target = input.interaction?.target;
+    // "The original response message will also have message_reference and referenced_message pointing
+    // to this message": Discord's docs, resources/message, on target_message_id.
+    const usedOn =
+      target && "message" in target && input.interaction!.commandName
+        ? this.messages.get(channel.id)?.find((m) => m.id === target.message)
+        : undefined;
+    const answered = input.replyTo ?? usedOn?.id;
     const flags =
       (input.flags ?? 0) | (input.forward ? MessageFlags.HasSnapshot : 0);
     const message: APIMessage = {
@@ -803,25 +815,36 @@ export class DiscordState extends EventEmitter<{
       ),
       ...(input.stickers?.length ? { sticker_items: input.stickers } : {}),
       pinned: false,
-      // 20 CHAT_INPUT_COMMAND for any interaction response, followups and component replies
-      // included: inferred, not checked (the docs only describe 20 as the slash command reply).
-      type: input.interaction ? 20 : input.replyTo ? 19 : (input.type ?? 0),
+      // 23 CONTEXT_MENU_COMMAND for the answer to a message command. 20 CHAT_INPUT_COMMAND for any
+      // other interaction response, followups, component replies and user commands included:
+      // inferred, not checked (the docs only describe 20 as the slash command reply).
+      // A reply to a component points at its message, as a REPLY does (inferred).
+      type:
+        input.about && input.interaction
+          ? 19
+          : input.interaction
+            ? usedOn
+              ? 23
+              : 20
+            : input.replyTo
+              ? 19
+              : (input.type ?? 0),
       // docs.discord.food/resources/message: referenced_message accompanies a REPLY. discord.js
       // reads mentions.repliedUser from its author (Message#_patch).
-      ...(input.replyTo
+      ...(answered
         ? {
             referenced_message: (() => {
               const { referenced_message: _, ...referenced } =
-                this.requireMessage(channel.id, input.replyTo);
+                this.requireMessage(channel.id, answered);
               return referenced;
             })(),
           }
         : {}),
-      ...(input.replyTo
+      ...(answered
         ? {
             message_reference: {
               type: 0,
-              message_id: input.replyTo,
+              message_id: answered,
               channel_id: channel.id,
               ...("guild_id" in channel && channel.guild_id
                 ? { guild_id: channel.guild_id }
@@ -844,6 +867,12 @@ export class DiscordState extends EventEmitter<{
               authorizing_integration_owners: {
                 0: input.interaction.guildId ?? "0",
               },
+              ...(target && "message" in target
+                ? { target_message_id: target.message }
+                : {}),
+              ...(target && "user" in target
+                ? { target_user: this.requireUser(target.user) }
+                : {}),
               ...(input.interaction.interactedMessageId
                 ? {
                     interacted_message_id:
@@ -857,6 +886,20 @@ export class DiscordState extends EventEmitter<{
                   }
                 : {}),
             } as APIMessage["interaction_metadata"],
+            // The deprecated `interaction`, "sent when the message is a response to an Interaction
+            // without an existing message" (interactions/receiving-and-responding#message-interaction-object),
+            // which bots still read to tell who opened a menu. That a form's answer and a follow-up
+            // go without it is inferred.
+            ...(input.interaction.commandName
+              ? {
+                  interaction: {
+                    id: input.interaction.id,
+                    type: input.interaction.type,
+                    name: input.interaction.commandName,
+                    user: this.requireUser(input.interaction.userId),
+                  },
+                }
+              : {}),
           }
         : {}),
     };

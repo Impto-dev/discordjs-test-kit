@@ -82,6 +82,36 @@ it.for<[string, (interaction: ButtonInteraction) => Promise<unknown>]>([
   },
 );
 
+it("ends a click with the message as it last was when the bot deletes it without answering", async () => {
+  // Arrange
+  const { alice, menu } = await world((interaction) =>
+    (interaction as ButtonInteraction).message.delete(),
+  );
+
+  // Act
+  const closed = await alice.click(menu, "Close");
+
+  // Assert
+  expect(closed.content).toBe("Menu");
+});
+
+it("ends a click with the message as it now is when the bot thinks in private, edits it and takes its reply back", async () => {
+  // Arrange
+  const { alice, menu, refused } = await world(async (interaction) => {
+    const click = interaction as ButtonInteraction;
+    await click.deferReply({ flags: MessageFlags.Ephemeral });
+    await click.message.edit("Paused");
+    await click.deleteReply();
+  });
+
+  // Act
+  const pressed = await alice.click(menu, "Close");
+
+  // Assert
+  expect(pressed.content).toBe("Paused");
+  expect(refused).toEqual([]);
+});
+
 it("ends a command that defers, then deletes its channel", async () => {
   // Arrange
   const { alice, ticket, refused } = await world(async (interaction) => {
