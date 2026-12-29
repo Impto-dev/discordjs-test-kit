@@ -11,6 +11,7 @@ import {
   Events,
   GatewayIntentBits,
   OverwriteType,
+  Routes,
   type TextChannel,
 } from "discord.js";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -599,16 +600,31 @@ it("sets the bot's own nickname with Change Nickname", async () => {
   expect(record.members.get(client.user!.id)?.nick).toBe("Ladder Bot");
 });
 
-it("reports a field of the bot's own server profile it doesn't know", async () => {
+it("sets the bot's own avatar, banner and bio in a server", async () => {
   // Arrange
   const { guild } = await start(0n);
+  const png =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+  const edit = (body: object) =>
+    client.rest.patch(Routes.guildMember(guild.id, "@me"), { body });
 
   // Act
-  const edited = guild.members.editMe({ bio: "Runs the ladder" });
+  const edited = await edit({
+    avatar: png,
+    banner: png,
+    bio: "Runs the ladder",
+  });
 
   // Assert
-  await expect(edited).rejects.toThrow("no handler for PATCH member bio");
-  mock.rest.unhandled.length = 0;
+  expect(edited).toMatchObject({
+    avatar: expect.any(String),
+    banner: expect.any(String),
+    bio: "Runs the ladder",
+    permissions: expect.any(String),
+  });
+  await expect(edit({ bio: "x".repeat(301) })).rejects.toMatchObject({
+    code: 50035,
+  });
 });
 
 it("tells the bot about its own nickname change without the Guild Members intent", async () => {

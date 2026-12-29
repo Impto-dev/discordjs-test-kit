@@ -10,7 +10,8 @@ import {
   type RESTPutAPIGuildBanJSONBody,
 } from "discord-api-types/v10";
 import { change, reasonOf, recordAudit } from "./audit.js";
-import { badLength, outOfRange, formError } from "./limits.js";
+import { pictureFrom } from "./images.js";
+import { badLength, outOfRange, formError, tooLong } from "./limits.js";
 import type { DiscordMock } from "./mock.js";
 import { computePermissions, Permission } from "./payloads.js";
 import {
@@ -72,6 +73,13 @@ export function registerMemberRoutes(
   // bot's highest role."
   const above = (guild: GuildRecord, targetId: string) =>
     outranks(guild, bot, targetId);
+
+  /** The bot's member as editing itself answers it, with its bio and permissions (contract run). */
+  const ownMember = (guild: GuildRecord) => ({
+    ...guild.members.get(bot)!,
+    bio: guild.botBio,
+    permissions: String(computePermissions(state, guild, bot)),
+  });
 
   // docs.discord.food/resources/guild#leave-guild: 204. An owner can't leave without handing the
   // guild over; what Discord answers then is unchecked, so it's a Gap.
@@ -166,19 +174,26 @@ export function registerMemberRoutes(
       if (!member) return unknownMember();
       const body = (req.body ?? {}) as Record<string, unknown>;
       // By name, because discord.js's timeouts carry a `communicationDisabledUntil` Discord ignores.
-      const other = ["flags", "avatar", "banner", "bio"].find((k) => k in body);
-      if (other) return rest.gap(`PATCH member ${other}`);
       const self = userId === bot;
+      const own = req.params.userId === "@me";
+      const other = ["flags", ...(own ? [] : ["avatar", "banner", "bio"])].find(
+        (k) => k in body,
+      );
+      if (other) return rest.gap(`PATCH member ${other}`);
+      // The bot's profile in the guild (Modify Current Member): a bio of up to 300 characters, though
+      // docs.discord.food says 190, read as text whatever its type (test guild, 2026-12-29), and an avatar
+      // and a banner, read as its account's are.
+      const badBio = formError(tooLong(["bio"], body.bio, 300));
+      if (badBio) return badBio;
 
       if ("nick" in body) {
         // Your own nickname through @me needs CHANGE_NICKNAME; through an id, even the bot's own,
         // MANAGE_NICKNAMES (contract run 45915019593 got 403 50013 with Change Nickname alone),
         // and the hierarchy for anyone else. The bot's own id with MANAGE_NICKNAMES is inferred.
-        const allowed =
-          req.params.userId === "@me"
-            ? botHas(guild, Permission.ChangeNickname)
-            : botHas(guild, Permission.ManageNicknames) &&
-              (self || above(guild, userId));
+        const allowed = own
+          ? botHas(guild, Permission.ChangeNickname)
+          : botHas(guild, Permission.ManageNicknames) &&
+            (self || above(guild, userId));
         if (!allowed) return respond.missingPermissions();
       }
       if ("roles" in body) {
@@ -262,6 +277,15 @@ export function registerMemberRoutes(
       const reason = reasonOf(req);
 
       if ("nick" in body) member.nick = (body.nick as string | null) || null;
+      if ("bio" in body) guild.botBio = String(body.bio ?? "");
+      const pictures = member as {
+        avatar?: string | null;
+        banner?: string | null;
+      };
+      for (const key of ["avatar", "banner"] as const) {
+        const { hash } = pictureFrom(body[key]);
+        if (hash !== undefined) pictures[key] = hash;
+      }
       if ("roles" in body)
         member.roles = [...((body.roles as string[] | null) ?? [])];
       if ("communication_disabled_until" in body)
@@ -341,7 +365,7 @@ export function registerMemberRoutes(
         });
       member.nick = nick;
       mock.announceMember(guild, member);
-      return respond.json(member);
+      return respond.json(ownMember(guild));
     }),
   );
 

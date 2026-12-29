@@ -178,6 +178,8 @@ export interface GuildRecord {
   widget: { enabled: boolean; channel_id: string | null };
   /** When members were last seen, by user id; a member not listed was seen just now. */
   lastSeen: Map<string, number>;
+  /** What the bot says about itself in this guild; only editing itself shows it. */
+  botBio: string;
 }
 
 /**
@@ -347,6 +349,7 @@ export class DiscordState extends EventEmitter<{
       },
       widget: { enabled: false, channel_id: null },
       lastSeen: new Map(),
+      botBio: "",
     };
     this.guilds.set(id, guild);
     this.addMember(guild.id, guild.ownerId);
