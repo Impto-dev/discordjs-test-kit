@@ -1,3 +1,7 @@
+import { once } from "node:events";
+import { get } from "node:https";
+import { connect } from "node:net";
+import { text as readText } from "node:stream/consumers";
 import {
   AttachmentBuilder,
   AttachmentFlags,
@@ -14,7 +18,7 @@ import {
   type Message,
   type TextChannel,
 } from "discord.js";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createDiscord, Permission } from "../src/index.js";
 
 async function world(permissions = Permission.AttachFiles) {
@@ -64,6 +68,89 @@ it("keeps a file the bot sends, served from its url", async () => {
   });
   expect(await download(sent.attachments.first()!.url)).toBe("alice,3");
   expect(discord.messages(general)[0]!.attachments).toHaveLength(1);
+});
+
+it("serves files at https urls, to a bot that downloads with node:https too", async () => {
+  // Arrange
+  const { alice, general, client } = await world();
+  const downloads: Promise<string>[] = [];
+  client.on(Events.MessageCreate, (message) => {
+    for (const { url } of message.attachments.values())
+      downloads.push(
+        new Promise((resolve, reject) => {
+          get(url, (response) => resolve(readText(response))).on(
+            "error",
+            reject,
+          );
+        }),
+      );
+  });
+
+  // Act
+  for (const name of ["one.txt", "two.txt"])
+    await alice.post(general, {
+      files: [{ name, data: Buffer.from(name), contentType: "text/plain" }],
+    });
+  await vi.waitFor(() => expect(downloads).toHaveLength(2));
+
+  // Assert
+  expect(await Promise.all(downloads)).toEqual(["one.txt", "two.txt"]);
+});
+
+const postedUrl = async (
+  discord: Awaited<ReturnType<typeof createDiscord>>,
+) => {
+  const server = discord.guild("SIN");
+  const posted = discord
+    .member(server, "alice")
+    .post(discord.textChannel(server, "general"), {
+      files: [
+        { name: "a.txt", data: Buffer.from("a"), contentType: "text/plain" },
+      ],
+    });
+  return posted.attachments[0]!.url;
+};
+
+it("serves files at https urls when the kit is loaded again in the same process", async () => {
+  for (const kit of ["first", "reloaded", "in another realm"]) {
+    // Arrange: a runner with its own globals finds no certificate from the copy before.
+    vi.resetModules();
+    if (kit === "in another realm")
+      Reflect.deleteProperty(
+        globalThis,
+        Symbol.for("discordjs-test-kit.certificate"),
+      );
+    const fresh = await import("../src/index.js");
+    const discord = await fresh.createDiscord();
+
+    // Act
+    const response = await fetch(await postedUrl(discord));
+
+    // Assert
+    expect(await response.text(), kit).toBe("a");
+    await discord["close"]();
+  }
+  // The copy loaded first still serves them.
+  const response = await fetch(await postedUrl(await createDiscord()));
+  expect(await response.text()).toBe("a");
+});
+
+it("closes with a connection open that never said anything", async () => {
+  // Arrange
+  const discord = await createDiscord();
+  const url = new URL(await postedUrl(discord));
+  const socket = connect(Number(url.port), url.hostname);
+  socket.on("error", () => {});
+  await once(socket, "connect");
+  // The server has it too: a later connection has been answered.
+  await fetch(url);
+  const closed = new Promise((resolve) => socket.on("close", resolve));
+
+  // Act
+  await discord["close"]();
+
+  // Assert
+  await closed;
 });
 
 it("stores a file under the name Discord would, with the given one as its title", async () => {

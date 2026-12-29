@@ -1,12 +1,13 @@
 import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import * as tls from "node:tls";
 
-// @discordjs/voice connects to `wss://${endpoint}` (VoiceConnection.createWebSocket), so the fake
-// voice server must speak TLS with a certificate the bot's process trusts. Node can't create
+// @discordjs/voice connects to `wss://${endpoint}` (VoiceConnection.createWebSocket) and bots
+// download attachments from `https://` urls, some with node:https, which refuses any other. So those
+// servers must speak TLS with a certificate the bot's process trusts. Node can't create
 // certificates, so this builds a self-signed X.509 v3 certificate for 127.0.0.1 by hand (RFC 5280
-// DER), with a P-256 key that never leaves the process. `trustCertificate` adds it to the default
-// CA list (tls.setDefaultCACertificates, Node 22.15+) next to the system CAs, and gives back a
-// function that restores the list: no other host's verification changes.
+// DER), with a P-256 key that never leaves the process. `trustedCertificate` adds it to the default
+// CA list (tls.setDefaultCACertificates, Node 22.15+) next to the others, once per process: it only
+// vouches for 127.0.0.1, so no other host's verification changes.
 
 const der = (tag: number, ...parts: Buffer[]) => {
   const body = Buffer.concat(parts);
@@ -36,17 +37,22 @@ export function selfSignedCertificate() {
   const { privateKey, publicKey } = generateKeyPairSync("ec", {
     namedCurve: "P-256",
   });
-  const ecdsaSha256 = sequence(oid("1.2.840.10045.4.3.2"));
-  const name = sequence(
-    der(
-      0x31,
-      sequence(oid("2.5.4.3"), der(0x0c, Buffer.from("discordjs-test-kit"))),
-    ),
-  );
   // A positive INTEGER in minimal DER: a first byte of 0x00 would be padding, which OpenSSL
   // refuses ("illegal padding"); clearing only the top bit did that about once in 200 certificates.
   const serial = randomBytes(8);
   serial[0] = (serial[0]! & 0x3f) | 0x40;
+  const ecdsaSha256 = sequence(oid("1.2.840.10045.4.3.2"));
+  const name = sequence(
+    der(
+      0x31,
+      // One name per certificate: OpenSSL looks an issuer up by name, and with two trusted under the same
+      // one it can check a certificate against the other's key.
+      sequence(
+        oid("2.5.4.3"),
+        der(0x0c, Buffer.from(`discordjs-test-kit ${serial.toString("hex")}`)),
+      ),
+    ),
+  );
   const now = Date.now();
   const tbs = sequence(
     der(0xa0, der(0x02, Buffer.from([2]))), // v3
@@ -83,13 +89,29 @@ export function selfSignedCertificate() {
   };
 }
 
-/** Trusts `cert` in this process until the returned function runs. */
-export function trustCertificate(cert: string): () => void {
-  if (typeof tls.setDefaultCACertificates !== "function")
+const TRUSTED = Symbol.for("discordjs-test-kit.certificate");
+
+/** Whether this Node can trust a certificate made while it runs. */
+export const canTrustCertificates =
+  typeof tls.setDefaultCACertificates === "function";
+
+// On globalThis, so that a copy of this module loaded again (vi.resetModules) finds the first one's.
+const shared = globalThis as {
+  [TRUSTED]?: ReturnType<typeof selfSignedCertificate>;
+};
+
+/** The certificate this process's fake servers share, trusted by its TLS clients from now on. */
+export function trustedCertificate() {
+  if (shared[TRUSTED]) return shared[TRUSTED];
+  if (!canTrustCertificates)
     throw new Error(
       `discordjs-test-kit: voice connections need Node 22.15 or newer (tls.setDefaultCACertificates); this is ${process.version}`,
     );
-  const before = tls.getCACertificates("default");
-  tls.setDefaultCACertificates([...before, cert]);
-  return () => tls.setDefaultCACertificates(before);
+  const trusted = selfSignedCertificate();
+  tls.setDefaultCACertificates([
+    ...tls.getCACertificates("default"),
+    trusted.cert,
+  ]);
+  shared[TRUSTED] = trusted;
+  return trusted;
 }

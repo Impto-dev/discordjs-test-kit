@@ -38,7 +38,9 @@ consumers do today.
 
 - A bot must accept client options. sin-bot and the d2armory bot each need a
   small change for that.
-- Tests run in parallel: each mock has its own port and nothing is global.
+- Tests run in parallel: each mock has its own port and nothing is
+  global, but for one certificate: attachments and voice are served over TLS, so
+  the process trusts a certificate for 127.0.0.1 made when it first needs one.
 - Everything a bot sends is a real HTTP request, so the Request log sees
   exactly what Discord would.
 - discord.js asks for `zlib-stream` compression when `zlib-sync` is installed.

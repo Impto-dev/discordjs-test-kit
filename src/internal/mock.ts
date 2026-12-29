@@ -52,6 +52,7 @@ import {
   registerAuditLogRoutes,
 } from "./audit.js";
 import { moderateMessage, registerAutoModRoutes } from "./automod.js";
+import { canTrustCertificates } from "./certificate.js";
 import {
   overridesFor,
   registerCommandPermissionRoutes,
@@ -68,6 +69,7 @@ import { FORUM_FIELDS, forumFields } from "./forums.js";
 import { applicationFlags, Gateway } from "./gateway.js";
 import { registerGuildSettingsRoutes } from "./guild-settings.js";
 import { registerGuildRoutes } from "./guilds.js";
+import { answerHttps } from "./https-port.js";
 import { pictureFrom } from "./images.js";
 import { deleteInvite, registerInviteRoutes } from "./invites.js";
 import {
@@ -406,6 +408,7 @@ export class DiscordMock {
   /** The fake voice server bots' voice connections talk to; it starts on the first op 4. */
   readonly voiceServer = new VoiceServer((what) => void this.rest.gap(what));
   private server: Server;
+  private closeHttps?: () => void;
   private interactions = new Map<string, InteractionRun>();
   /** REST requests the bot has open. With `activity`, tells when the bot has gone quiet. */
   private inFlight = 0;
@@ -466,7 +469,14 @@ export class DiscordMock {
     );
     const { port } = this.server.address() as AddressInfo;
     this.apiUrl = `http://127.0.0.1:${port}/api`;
-    this.state.cdnUrl = `http://127.0.0.1:${port}`;
+    // Discord's files are at https urls. TLS is set up with the first url handed out, since most
+    // tests never need one. Older Node can't trust the kit's certificate and gets http.
+    let cdnUrl: string | undefined;
+    this.state.cdnUrl = () => {
+      if (cdnUrl) return cdnUrl;
+      if (canTrustCertificates) this.closeHttps = answerHttps(this.server);
+      return (cdnUrl = `${canTrustCertificates ? "https" : "http"}://127.0.0.1:${port}`);
+    };
     this.gateway.url = `ws://127.0.0.1:${port}/gateway`;
     return this;
   }
@@ -481,6 +491,7 @@ export class DiscordMock {
     this.voiceServer.close();
     this.gateway.close();
     this.server.closeAllConnections();
+    this.closeHttps?.();
     await new Promise((resolve) => this.server.close(resolve));
   }
 

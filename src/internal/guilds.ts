@@ -260,7 +260,7 @@ export function registerGuildRoutes(
           discriminator: "0000",
           avatar: null,
           status: presence!.status,
-          avatar_url: `${state.cdnUrl}/widget-avatars/${randomBytes(16).toString("base64url")}`,
+          avatar_url: `${state.cdnUrl()}/widget-avatars/${randomBytes(16).toString("base64url")}`,
           ...(activity && { activity: { name: activity.name } }),
           ...(voice?.channel_id && {
             channel_id: voice.channel_id,

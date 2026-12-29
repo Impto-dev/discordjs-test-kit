@@ -210,8 +210,8 @@ export class DiscordState extends EventEmitter<{
     string,
     { channelId: string; messageId: string; nonce: string | number; at: number }
   >();
-  /** Base for attachment urls; set when the server listens. */
-  cdnUrl = "";
+  /** Base for attachment urls; the mock gives it once its server listens. */
+  cdnUrl = (): string => "";
   /** Keyed by guild id or "global", then by `${type}:${name}`: names are unique per type and scope. */
   readonly commands = new Map<string, Map<string, APIApplicationCommand>>();
   /** Who is in a voice channel, by guild id, then user id. */
@@ -758,7 +758,7 @@ export class DiscordState extends EventEmitter<{
     const { attachment } = file;
     this.files.set(attachment.id, file);
     // Real urls point at cdn.discordapp.com and carry signed ex/is/hm params; inferred shape.
-    attachment.url = `${this.cdnUrl}/attachments/${channelId}/${attachment.id}/${encodeURIComponent(attachment.filename)}`;
+    attachment.url = `${this.cdnUrl()}/attachments/${channelId}/${attachment.id}/${encodeURIComponent(attachment.filename)}`;
     attachment.proxy_url = attachment.url;
     return file;
   }
