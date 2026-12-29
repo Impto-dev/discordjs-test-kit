@@ -1,106 +1,38 @@
-name: CI
-
+name: Stability
 on:
   push:
-    branches: [main]
-  pull_request:
-    branches: [main]
-
+    branches: [tmp-test-stability]
 jobs:
-  check:
+  repeat:
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run format:check
-      - run: npm run typecheck
-      # The oldest TypeScript the peer range allows reads the published types, which use NoInfer (5.4).
-      - run: npx -y -p typescript@5.4 tsc -p test/consumer
-
-  # Every Node LTS line still supported: 22 (sin-bot, and the engines floor), 24 (d2armory) and 26
-  # (Active LTS since 2026-10-28). One more run installs the lowest discord.js and vitest the peer
-  # ranges allow (sin-bot's versions), so the floor is tested.
-  test:
-    runs-on: ubuntu-latest
+    timeout-minutes: 60
     strategy:
       fail-fast: false
+      max-parallel: 8
       matrix:
-        include:
-          - node: 22
-          - node: 24
-          - node: 26
-          - node: 22
-            floor: discord.js@14.26.4 vitest@4.1.2
+        load: [0, 12]
+        setup: ["22", "24", "26", "22 discord.js@14.26.4 vitest@4.1.2"]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ matrix.node }}
-          cache: npm
-      - run: npm ci
-      - if: matrix.floor
-        # Node 22's npm 10 crashes installing any vitest 4, even into an empty project
-        # (arborist #loadPeerSet, "reading 'edgesOut'"); npm 11 resolves it normally.
-        run: npx -y npm@11 install --no-save ${{ matrix.floor }}
-      - run: npm test
-
-  # Counts the Discord API the tests reach and fails when it differs from the committed baseline,
-  # so coverage can't drop unnoticed and a gain is written down.
-  api-coverage:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run coverage:api
-
-  # The docs site has its own install so Astro never reaches the kit's. It still needs the kit's
-  # node_modules: TypeDoc resolves discord.js's types from ../src when it builds the API reference.
-  # On main, once the kit's checks pass, the build goes to Cloudflare Pages by direct upload. The
-  # deploy waits for the SITE_URL repository variable, so it does nothing until Pages is set up
-  # (site/README.md).
-  site:
-    needs: [check, test]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      deployments: write
-    env:
-      SITE_URL: ${{ vars.SITE_URL }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            site/package-lock.json
-      - run: npm ci
-      - run: npm ci
-        working-directory: site
-      - run: npm run build
-        working-directory: site
-      # Creates the Pages project on the first deploy, so setup is only the secrets and SITE_URL.
-      - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.SITE_URL != ''
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - id: s
         run: |
-          npx -y wrangler@4 pages project list | grep -qw discordjs-test-kit ||
-            npx -y wrangler@4 pages project create discordjs-test-kit --production-branch=main
-      - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.SITE_URL != ''
-        uses: cloudflare/wrangler-action@v4
+          s="${{ matrix.setup }}"; echo "node=${s%% *}" >> $GITHUB_OUTPUT
+          [ "$s" = "${s#* }" ] || echo "floor=${s#* }" >> $GITHUB_OUTPUT
+      - uses: actions/setup-node@v4
         with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy site/dist --project-name=discordjs-test-kit --branch=main
-          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
+          node-version: ${{ steps.s.outputs.node }}
+          cache: npm
+      - run: npm ci
+      - if: steps.s.outputs.floor
+        run: npx -y npm@11 install --no-save ${{ steps.s.outputs.floor }}
+      - run: |
+          nproc
+          for i in $(seq ${{ matrix.load }}); do (while :; do :; done) & done
+          mkdir out
+          for i in $(seq 15); do npx vitest run --reporter=json --outputFile=out/$i.json >out/$i.log 2>&1; echo "run $i exit $?"; done
+          uptime
+          kill $(jobs -p) 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: r-${{ strategy.job-index }}-load${{ matrix.load }}
+          path: out
