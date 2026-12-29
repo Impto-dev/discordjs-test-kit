@@ -9,6 +9,7 @@ A crash in the bot now fails the test, and a failed test prints what happened. T
 - A crash in the bot, even one it logged: an error nobody caught, or a `TypeError`, a `ReferenceError`, a `RangeError` or discord.js's "already been sent or deferred" that it passed to `console`. A refusal from Discord, a service that's down or a plain `Error` can still be logged. To expect a crash, `await discord.waitForBotError(/already been sent/)`; to turn this off, `createDiscord({ failOnBotErrors: false })`.
 - `skipTime` moves the bot's own timers and `Date`, not only its collectors. A test that skips time now also gets what the bot's loops, reminders and scheduled jobs do in that time.
 - After a skip of more than 15 minutes, the bot can't edit or follow up its reply to an earlier command or click: Invalid Webhook Token (50027), as on Discord. A menu that says "Timed out" after 15 minutes or more fails on Discord too.
+- `start` refuses a bot under discord.js's `ShardingManager`, or whose test sets `SHARDING_MANAGER` itself. Start the bot's own client instead, where `client.shard` is `null`. For a bot that only starts when `client.shard` exists, delete `process.env.SHARDING_MANAGER` between making the client and `discord.start`.
 - A skip that would fire more than 100,000 timers throws, such as a week of a loop that runs every second. Skip less at a time.
 
 Discord refuses these, so the kit does too:
