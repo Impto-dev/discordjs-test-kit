@@ -5,6 +5,7 @@ import {
   Client,
   Events,
   GatewayIntentBits,
+  MessageFlags,
   type ButtonInteraction,
   type ChatInputCommandInteraction,
   type DiscordAPIError,
@@ -93,6 +94,25 @@ it("ends a command that defers, then deletes its channel", async () => {
 
   // Assert
   await expect(command).resolves.toMatchObject({ content: "" });
+  expect(refused).toEqual([]);
+});
+
+it("ends a command with the private follow-up a bot sends after deleting its public reply", async () => {
+  // Arrange
+  const { alice, ticket, refused } = await world(async (interaction) => {
+    await interaction.deferReply();
+    await interaction.deleteReply();
+    await interaction.followUp({
+      content: "That failed.",
+      flags: MessageFlags.Ephemeral,
+    });
+  });
+
+  // Act
+  const answer = alice.runCommand(ticket, "close");
+
+  // Assert
+  await expect(answer).resolves.toMatchObject({ content: "That failed." });
   expect(refused).toEqual([]);
 });
 

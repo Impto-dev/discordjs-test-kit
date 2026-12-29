@@ -361,10 +361,18 @@ export class InteractionRun extends EventEmitter<{ change: [] }> {
       await this.waitWhileBotActive(visible);
     else await this.waitUntil(visible, timeoutMs);
     // With the channel gone too (a ticket the bot closes), there's nowhere left to miss an answer.
-    if (!this.original && this.mock.state.channels.has(this.channelId))
+    if (!this.original && this.mock.state.channels.has(this.channelId)) {
+      // A bot that deferred in public answers an error in private: it deletes its reply and sends an
+      // ephemeral follow-up, which is then what the user reads.
+      const followup = () =>
+        this.followups.map((m) => this.mock.state.find(m)).find((m) => m);
+      await this.waitWhileBotActive(() => !!followup(), "settle");
+      const answer = followup();
+      if (answer) return answer;
       throw new Error(
         "discordjs-test-kit: the bot deleted its reply, so the user sees no answer",
       );
+    }
     return this.originalMessage!;
   }
 }
