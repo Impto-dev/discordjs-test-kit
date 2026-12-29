@@ -1,5 +1,42 @@
 # Changelog
 
+## Unreleased
+
+What a bot sends is checked as Discord checks it. The kit's answers to more than 250 messages and commands were compared with a real Discord server's. Twelve more open-source bots were run on it to find what was missing.
+
+### May fail tests that passed
+
+Discord refuses these, so the kit does too:
+
+- Components: a select menu with no options, two components with the same `custom_id`, a button without a `custom_id` or a label, a label or placeholder that's too long, a row that's empty or too full.
+- Embeds and polls: a field without a name or a value, a text over its limit, an embed with nothing in it, a poll without a question.
+- Links that aren't links, such as `undefined`, `example.com/x.png` or `https://example`, in an embed, a button or a picture.
+- Commands: a bad name, a description that's missing or too long, a required option after an optional one, two of the same name, more than 100 slash commands, or 15 user or message commands.
+- An id that isn't one, such as `channel.messages.fetch("undefined")`, is refused with 50035. It used to be a 404.
+- A new emoji whose image isn't one, such as `Buffer.from("fake")`, or whose name isn't letters, digits and underscores.
+- A role's name over 100 characters.
+- AutoMod rules with no action, a regex Discord can't run, or a second rule of a kind that allows one.
+
+These are about the test itself:
+
+- The role that holds a bot's `permissions` is now its own, as on Discord: `managed` is true, and nobody can give it to a member or take it.
+
+### Added
+
+- The bot can edit the server: verification level, AFK and system channels, language, description, icon and more. It gets `guildUpdate` and the audit log entry.
+- AutoMod's spam and word list rules can be created and listed. They never block anything in a test.
+- `guild.members.fetch({ withPresences: true })`.
+- `guild.roles.botRoleFor(client.user)`, `guild.premiumSubscriptionCount`, `guild.maximumMembers`, and what `client.application.fetch()` says about the app: how many servers it's in and which intents it has.
+- Emojis up to 2 MB, a server's or the app's.
+
+### Fixed
+
+- An emoji counts for one character in a text's length, as on Discord. The kit counted two and refused messages Discord takes.
+- `fetchWelcomeScreen()` with Manage Server is a 404 for a server without one. It used to fail the test.
+- A slash command's number choices sent as text (`"7"`) become numbers.
+- A bot that deletes its deferred reply and then answers with a private follow-up has answered. The kit used to say the user saw nothing.
+- A number where Discord takes text, such as an embed field's value, becomes text.
+
 ## 0.9.0
 
 Permissions work as they do on Discord: in hidden channels, voice channels and threads, for members as for the bot. Twelve open-source bots were run on the kit to find where it was too kind. Most of what changed was checked against a real Discord server.
