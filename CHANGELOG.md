@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.11.0
+
+A crash in the bot now fails the test, and a failed test prints what happened. Tests can skip the bot's timers and dates, run it on several shards, and check what breaks without each permission.
 
 ### May fail tests that passed
 
